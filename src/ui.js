@@ -513,17 +513,18 @@ export class UI {
     });
   }
 
+  // H pages through the manual: the main keys, then the other keys and tips, then closed again
   toggleHelpGuide() {
-    this.helpGuideActive = !this.helpGuideActive;
-    if (this.helpGuideActive) {
-      this.helpGuide.classList.remove('hidden');
-      this.btnHelp.classList.add('active');
-      this.btnHelp.innerText = "HANDBUCH [H]: AN";
-    } else {
-      this.helpGuide.classList.add('hidden');
-      this.btnHelp.classList.remove('active');
-      this.btnHelp.innerText = "HANDBUCH [H]: AUS";
-    }
+    this.helpPage = ((this.helpPage || 0) + 1) % 3;
+    this.helpGuideActive = this.helpPage > 0;
+    this.helpGuide.classList.toggle('hidden', !this.helpGuideActive);
+    this.helpGuide.classList.toggle('more', this.helpPage === 2);
+    document.getElementById('guide-main').classList.toggle('hidden', this.helpPage === 2);
+    document.getElementById('guide-more').classList.toggle('hidden', this.helpPage !== 2);
+    document.getElementById('guide-title').textContent = this.helpPage === 2 ? 'Weitere Tasten' : 'Flughandbuch';
+    document.getElementById('guide-next').textContent = this.helpPage === 2 ? 'H: schließen' : 'H: weitere Tasten';
+    this.btnHelp.classList.toggle('active', this.helpGuideActive);
+    this.btnHelp.innerText = ['HANDBUCH [H]: AUS', 'HANDBUCH [H]: AN', 'HANDBUCH [H]: MEHR'][this.helpPage];
     spaceAudio.playBeep();
   }
 

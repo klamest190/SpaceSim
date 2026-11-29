@@ -102,43 +102,55 @@
         <button id="btn-help" class="hud-btn" title="Flughandbuch ein/aus [H]">HANDBUCH [H]: AUS</button>
       </div>
 
-      <!-- Flight manual (H) -->
+      <!-- Flight manual (H): first the keys you need all the time, H again for the rest and the tips, H once more closes it -->
       <div id="controls-hud-guide" class="controls-overlay-hud hidden">
-        <div class="overlay-header">Flughandbuch</div>
-        <ul class="overlay-keys-list">
+        <div class="overlay-header"><span id="guide-title">Flughandbuch</span><small id="guide-next">H: weitere Tasten</small></div>
+        <ul class="overlay-keys-list" id="guide-main">
           <li><span>Maus</span> Schiff ausrichten</li>
           <li><span>W / S</span> Schub / Rückwärts</li>
-          <li><span>Y · Umschalt</span> Nachbrenner (halten)</li>
           <li><span>A / D</span> Rollen</li>
-          <li><span>Q / E</span> Seitwärts</li>
+          <li><span>Umschalt</span> Nachbrenner (halten)</li>
           <li><span>Linksklick</span> Laser</li>
-          <li><span>Rechtsklick · V</span> Rakete (aufschalten trifft besser)</li>
-          <li><span>K</span> Täuschkörper</li>
-          <li><span>R</span> Nächster Feind</li>
+          <li><span>Rechtsklick</span> Rakete</li>
           <li><span>T</span> Nächstes Ziel</li>
-          <li><span>Pos1</span> Erde als Ziel (Heimweg)</li>
-          <li><span>J</span> Journal: Hauptgeschichte, Aufträge, Crew · Kurs setzen mit Zahl oder Klick</li>
-          <li><span>B halten</span> Traktorstrahl</li>
+          <li><span>R</span> Nächster Feind</li>
           <li><span>X</span> Sprung zum Ziel</li>
           <li><span>N</span> Navkarte</li>
           <li><span>G</span> Andocken / Ablegen</li>
+          <li><span>J</span> Journal und Aufträge</li>
           <li><span>1 2 3 4</span> Funk beantworten</li>
-          <li><span>Z</span> Aufgeschaltetes Schiff anfunken: Piraten, Polizei, Frachter · Piraten lassen mit sich reden</li>
-          <li><span>I / Esc</span> Logbuch &amp; Pause</li>
-          <li><span>F</span> Stabilisator (aus: freier Fall, die Bahnvorschau zeigt, wohin)</li>
-          <li><span>L</span> Notkühlung: 1 t Eis verdampfen</li>
-          <li><span>P</span> Fotomodus</li>
-          <li><span>E · U</span> Aufstehen (E bei Schub 0 oder Autopilot, U jederzeit) und durchs Schiff gehen: WASD, Shift, Leertaste, E benutzen · das Schiff fliegt ohne dich weiter</li>
-          <li><span>Crew</span> In den Bars mancher Stationen sucht jemand Arbeit · an Bord aufstehen und mit E ansprechen</li>
-          <li><span>Story</span> Leute mit Aufträgen warten in Bar und Revier · Antworten in [eckigen Klammern] brauchen Fähigkeiten · Logbuch (I) zeigt Chronik, Fähigkeiten, Mächte, Crew</li>
-          <li><span>C · Mausrad</span> Cockpit / Außen</li>
-          <li><span>Mittlere Maustaste</span> Umschauen</li>
-          <li><span>M · O</span> Ton · Musik</li>
-          <li><span>Planet anfliegen</span> Steil in die Atmosphäre: Atmosphärenflug (Merkur, Venus, Erde, Mars)</li>
-          <li><span>Schub 0</span> In der Atmosphäre sinken und landen · Schub hebt ab · hoch steigen führt zurück in den Orbit</li>
-          <li><span>Gasriesen</span> Durch die Hochatmosphäre fliegen schöpft Treibstoff, heizt aber auf</li>
-          <li><span>Hitze</span> Sonne, Nachbrenner, Laser und Wiedereintritt heizen · im Schatten kühlst du am schnellsten</li>
+          <li><span>Esc</span> Pause und Logbuch</li>
         </ul>
+        <div id="guide-more" class="hidden">
+          <ul class="overlay-keys-list">
+            <li><span>Q / E</span> Seitwärts</li>
+            <li><span>Y</span> Nachbrenner (wie Umschalt)</li>
+            <li><span>V</span> Rakete (wie Rechtsklick)</li>
+            <li><span>K</span> Täuschkörper</li>
+            <li><span>B halten</span> Traktorstrahl</li>
+            <li><span>Pos1</span> Erde als Ziel</li>
+            <li><span>Z</span> Ziel anfunken</li>
+            <li><span>F</span> Stabilisator an/aus</li>
+            <li><span>L</span> Notkühlung (1 t Eis)</li>
+            <li><span>C · Mausrad</span> Cockpit / Außen</li>
+            <li><span>Mittl. Maustaste</span> Umschauen</li>
+            <li><span>E · U</span> Aufstehen, durchs Schiff gehen</li>
+            <li><span>I</span> Logbuch</li>
+            <li><span>P</span> Fotomodus</li>
+            <li><span>M · O</span> Ton · Musik</li>
+          </ul>
+          <div class="guide-sub">Tipps</div>
+          <ul class="guide-tips">
+            <li>Raketen treffen besser, wenn das Ziel aufgeschaltet ist.</li>
+            <li>Stabilisator aus: freier Fall, die Bahnvorschau zeigt, wohin.</li>
+            <li>Aufstehen mit E bei Schub 0 oder Autopilot, mit U jederzeit. Das Schiff fliegt ohne dich weiter.</li>
+            <li>Steil in die Atmosphäre von Merkur, Venus, Erde oder Mars: Atmosphärenflug. Schub 0 landet, Schub hebt ab.</li>
+            <li>Durch die Hochatmosphäre der Gasriesen fliegen schöpft Treibstoff, heizt aber auf.</li>
+            <li>Sonne, Nachbrenner, Laser und Wiedereintritt heizen. Im Schatten kühlst du am schnellsten.</li>
+            <li>Piraten lassen mit sich reden: Z, dann Antworten mit 1–4.</li>
+            <li>Crew findest du in den Bars mancher Stationen. Antworten in [Klammern] brauchen Fähigkeiten.</li>
+          </ul>
+        </div>
       </div>
 
       <!-- Center Reticle / Gun Sight -->
