@@ -17,7 +17,7 @@ export const CEIL_Y = 1.75;
 export const SEAT_POS = new THREE.Vector3(0, FLOOR_Y, -4.0);  // floor point under the pilot seat
 export const SEATED_EYE = new THREE.Vector3(0, 0.5, -4.0);    // = the cockpit camera, (0, 0.05, -0.4) units
 
-const MAX_LAMPS = 10;
+const MAX_LAMPS = 12;
 const MAX_WINDOWS = 8;
 export const ROOMS = { bridge: 0, crew: 1, cargo: 2, engine: 3, any: -1 };
 const ROOM_NAMES = ['BRÜCKE', 'WOHNDECK', 'FRACHTRAUM', 'MASCHINENRAUM'];
@@ -50,7 +50,7 @@ export const DOORS = [
   { z: CARGO.z1, a: ROOMS.cargo, b: ROOMS.engine },
 ];
 
-// Lamps: position, base colour, room. The last two are the console glow and the reactor glow.
+// Lamps: position, base colour, room. Then the glows: console, reactor, and the lounge's neon sign and drinks box.
 const LAMPS = [
   { p: [-1.3, 1.62, -5.2], c: 0xffe2b8, k: 0.75, room: ROOMS.bridge },
   { p: [1.3, 1.62, -5.2], c: 0xffe2b8, k: 0.75, room: ROOMS.bridge },
@@ -62,6 +62,8 @@ const LAMPS = [
   { p: [0, 1.55, 9.3], c: 0xffe0c0, k: 0.6, room: ROOMS.engine },
   { p: [0, 0.15, -5.6], c: 0x60ffa0, k: 0.25, room: ROOMS.bridge, console: true },
   { p: [0, 0.6, 10.3], c: 0x6aa8ff, k: 1.2, room: ROOMS.engine, reactor: true },
+  { p: [1.35, 1.05, 2.6], c: 0xff4fa8, k: 0.2, room: ROOMS.crew, console: true },
+  { p: [1.2, -0.3, 0.8], c: 0x9fd8ff, k: 0.16, room: ROOMS.crew, console: true },
 ];
 
 // Crate slots in the cargo bay: two rows along each wall, stacked two high
@@ -266,6 +268,32 @@ function plasmaTexture() {
 }
 
 // Stencilled sign on the wall
+// Neon script on a transparent ground: a soft halo, the glowing tube, a white-hot core
+function neonTexture(text, rgb) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const g = c.getContext('2d');
+  g.font = 'italic bold 66px "Segoe Script", "Brush Script MT", "Comic Sans MS", cursive';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.shadowColor = `rgba(${rgb}, 0.9)`;
+  g.shadowBlur = 26;
+  g.strokeStyle = `rgba(${rgb}, 0.55)`;
+  g.lineWidth = 12;
+  g.strokeText(text, 256, 66);
+  g.shadowBlur = 10;
+  g.strokeStyle = `rgb(${rgb})`;
+  g.lineWidth = 6;
+  g.strokeText(text, 256, 66);
+  g.shadowBlur = 0;
+  g.strokeStyle = 'rgba(255, 240, 250, 0.95)';
+  g.lineWidth = 2;
+  g.strokeText(text, 256, 66);
+  return finishTexture(c);
+}
+
 function signTexture(text, sub = '') {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -354,8 +382,16 @@ const FRAG = /* glsl */ `
   varying vec2 vUv;
   varying float vRoom;
 
-  // 1 if a ray from p along dir leaves through one of this room's windows
-  float throughWindow(vec3 p, vec3 dir) {
+  // The room a surface faces: its own, or for the parts between rooms (bulkheads, door frames, doors) the room on the
+  // side its normal points to, so light from one room's windows never reaches through a wall into the next
+  float facingRoom(vec3 p, vec3 N) {
+    if (vRoom >= 0.0) return vRoom;
+    float z = p.z + N.z * 0.06;
+    return z < uRoomBox[0].z ? 0.0 : z < uRoomBox[1].z ? 1.0 : z < uRoomBox[2].z ? 2.0 : 3.0;
+  }
+
+  // 1 if a ray from p along dir leaves through one of the windows of the given room
+  float throughWindow(vec3 p, vec3 dir, float room) {
     float lit = 0.0;
     for (int i = 0; i < MAX_WINDOWS; i++) {
       vec3 c = uWinC[i].xyz;
@@ -363,7 +399,7 @@ const FRAG = /* glsl */ `
       vec3 v = uWinV[i];
       float uu = dot(u, u);
       if (uu < 1e-6) continue;
-      if (vRoom >= 0.0 && abs(uWinC[i].w - vRoom) > 0.5) continue;
+      if (abs(uWinC[i].w - room) > 0.5) continue;
       vec3 n = normalize(cross(u, v));
       float dn = dot(dir, n);
       if (abs(dn) < 1e-4) continue;
@@ -407,11 +443,7 @@ const FRAG = /* glsl */ `
   // Ambient occlusion of the box-shaped rooms, worked out from the walls themselves: light from the room reaches
   // less into the corners and along the edges where wall meets floor, ceiling or bulkhead
   float roomAO(vec3 p, vec3 N) {
-    float room = vRoom;
-    if (room < 0.0) {
-      float z = p.z + N.z * 0.06;
-      room = z < uRoomBox[0].z ? 0.0 : z < uRoomBox[1].z ? 1.0 : z < uRoomBox[2].z ? 2.0 : 3.0;
-    }
+    float room = facingRoom(p, N);
     vec4 b = room < 0.5 ? uRoomBox[0] : room < 1.5 ? uRoomBox[1] : room < 2.5 ? uRoomBox[2] : uRoomBox[3];
     float dx = b.x - abs(p.x);
     float dz = min(p.z - b.y, b.z - p.z);
@@ -467,13 +499,13 @@ const FRAG = /* glsl */ `
     }
     float sunN = dot(N, uSunDir);
     if (sunN > 0.0 && dot(uSunCol, uSunCol) > 1e-6) {
-      float lit = throughWindow(vPos, uSunDir);
+      float lit = throughWindow(vPos, uSunDir, facingRoom(vPos, Ngeo));
       light += uSunCol * sunN * lit;
       spec += uSunCol * lit * pow(max(dot(N, normalize(uSunDir + V)), 0.0), 60.0);
     }
     float fillN = dot(N, uFillDir);
     if (fillN > 0.0 && dot(uFillCol, uFillCol) > 1e-6) {
-      light += uFillCol * fillN * throughWindow(vPos, uFillDir);
+      light += uFillCol * fillN * throughWindow(vPos, uFillDir, facingRoom(vPos, Ngeo));
     }
     float ao = roomAO(vPos, Ngeo);
     vec3 col = albedo * light * ao + spec * uSpec * mix(0.5, 1.0, ao);
@@ -859,10 +891,13 @@ export class ShipInterior {
     DOORS.forEach((d) => {
       const w = Math.max([BRIDGE, CREW, CARGO, ENGINE][d.a].x, [BRIDGE, CREW, CARGO, ENGINE][d.b].x) + WALL;
       this.slab('panel', ROOMS.any, 0xcfc8ba, 'z', d.z - 0.1, d.z + 0.1, -w, w, FLOOR_Y, CEIL_Y, [door]);
-      // Door frame: hazard trim
-      this.box('plain', ROOMS.any, 0x2e3032, -DOOR_W - 0.12, -DOOR_W, FLOOR_Y, FLOOR_Y + DOOR_H + 0.12, d.z - 0.16, d.z + 0.16);
-      this.box('plain', ROOMS.any, 0x2e3032, DOOR_W, DOOR_W + 0.12, FLOOR_Y, FLOOR_Y + DOOR_H + 0.12, d.z - 0.16, d.z + 0.16);
-      this.box('plain', ROOMS.any, 0xc07a24, -DOOR_W - 0.12, DOOR_W + 0.12, FLOOR_Y + DOOR_H, FLOOR_Y + DOOR_H + 0.12, d.z - 0.16, d.z + 0.16);
+      // Door frame: hazard trim. It stands 2 cm proud into the opening and the posts stop under the lintel,
+      // so no face of it lies in the same plane as the cut edges of the bulkhead or as another frame part
+      // (coplanar faces of two colours flicker against each other in the depth buffer)
+      const fi = DOOR_W - 0.02, fo = DOOR_W + 0.12, top = FLOOR_Y + DOOR_H - 0.02;
+      this.box('plain', ROOMS.any, 0x2e3032, -fo, -fi, FLOOR_Y, top, d.z - 0.16, d.z + 0.16);
+      this.box('plain', ROOMS.any, 0x2e3032, fi, fo, FLOOR_Y, top, d.z - 0.16, d.z + 0.16);
+      this.box('plain', ROOMS.any, 0xc07a24, -fo, fo, top, FLOOR_Y + DOOR_H + 0.12, d.z - 0.165, d.z + 0.165);
     });
     // Rear wall of the engine room (with the aft window); the bridge front is the canopy, built in buildBridge
     this.slab('panel', ROOMS.engine, 0xcfc8ba, 'z', ENGINE.z1, ENGINE.z1 + WALL, -ENGINE.x, ENGINE.x, FLOOR_Y, CEIL_Y, this.holesFor('z', ENGINE.z1));
@@ -1021,9 +1056,11 @@ export class ShipInterior {
     this.interact('coffee', gx - 0.5, 0.25, 1.1, 'Kaffee ziehen');
     this.interact('window:portR', gx - 0.6, -0.9, 1.0, 'Aus dem Bullauge schauen', 0.85);
 
-    // Ship status wall screen aft on the right
-    this.screens.status = this.screen('status', [gx - 0.03, 0.75, 1.75], -Math.PI / 2, 1.5, 0.94, 0, room);
-    this.interact('status', gx - 0.6, 1.75, 1.6, 'Schiffsstatus');
+    // Ship status wall screen aft on the right, above the lounge sofa
+    this.screens.status = this.screen('status', [gx - 0.03, 1.04, 1.95], -Math.PI / 2, 1.4, 0.86, 0, room);
+    this.interact('status', gx - 0.75, 1.95, 1.3, 'Schiffsstatus', 1.0);
+
+    this.buildLounge(room, gx);
 
     // Glass floor panel: a frame around the hole
     const fy = FLOOR_Y;
@@ -1038,6 +1075,97 @@ export class ShipInterior {
     this.lampPanel(0, CEIL_Y - 0.06, 1.9, 1.0, 0.3, room);
     this.sign('WOHNDECK', 'BRÜCKE ▲', [0, 1.6, CREW.z0 + 0.105], 0, room, 0.9);
     this.sign('WOHNDECK', 'FRACHT ▼', [0, 1.6, CREW.z1 - 0.105], Math.PI, room, 0.9);
+  }
+
+  // Lounge corner aft on the right of the crew deck: a three-seat sofa against the wall facing the glass floor,
+  // a drinks box with a lit glass door between galley and sofa, a neon sign on the aft bulkhead
+  buildLounge(room, gx) {
+    const F = FLOOR_Y;
+    const FABRIC = 0x2c5660, PLINTH = 0x26282a;
+    const z0 = 1.08, z1 = 2.86, zc = (z0 + z1) / 2, len = z1 - z0;
+    // Plinth with a warm LED strip glowing along its foot
+    this.box('plain', room, PLINTH, 1.26, gx - 0.04, F, F + 0.17, z0 + 0.04, z1 - 0.04);
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, len - 0.2), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.25, 0.55, 0.85) }));
+    strip.position.set(1.252, F + 0.03, zc);
+    this.group.add(strip);
+    // Backrest leaning back against the wall, armrests, two seat and two back cushions
+    this.soft('plain', room, FABRIC, 0.2, 0.62, len - 0.02, 0.07, [gx - 0.15, F + 0.5, zc], [0, 0, -0.1]);
+    [z0 + 0.09, z1 - 0.09].forEach((z) => this.soft('plain', room, FABRIC, 0.74, 0.42, 0.18, 0.07, [1.62, F + 0.38, z]));
+    [-1, 1].forEach((s) => {
+      const z = zc + s * (len - 0.36) / 4;
+      this.soft('plain', room, 0x34636e, 0.6, 0.17, (len - 0.38) / 2 - 0.02, 0.07, [1.55, F + 0.255, z]);
+      this.soft('plain', room, 0x34636e, 0.17, 0.42, (len - 0.38) / 2 - 0.04, 0.07, [1.77, F + 0.58, z], [0, 0, -0.16]);
+    });
+    // Throw pillows: ochre and cream, propped in the corners
+    this.soft('plain', room, 0xc07a24, 0.12, 0.34, 0.34, 0.05, [1.66, F + 0.52, z0 + 0.38], [0.25, 0, -0.35]);
+    this.soft('plain', room, 0xe2d8c4, 0.12, 0.32, 0.32, 0.05, [1.66, F + 0.51, z1 - 0.36], [-0.2, 0, -0.3]);
+    // A blanket thrown over the aft armrest
+    this.soft('plain', room, 0x8a3a2c, 0.44, 0.045, 0.22, 0.02, [1.5, F + 0.612, z1 - 0.1]);
+    this.soft('plain', room, 0x8a3a2c, 0.045, 0.26, 0.22, 0.02, [1.262, F + 0.49, z1 - 0.1], [0, 0, 0.06]);
+    this.obstacles.push([1.24, gx, z0 - 0.02, CREW.z1]);
+    this.interact('sofa', 1.05, zc, 1.1, 'Aufs Sofa setzen', 0.4);
+
+    // Drinks box: a cabinet open at the front behind a glass door, shelves of bottles and cans, lit from behind
+    const bx0 = 1.48, bz0 = 0.57, bz1 = 1.0, top = F + 0.95;
+    const BODY = 0x3a4248;
+    this.box('plain', room, BODY, gx - 0.05, gx, F, top, bz0, bz1);            // back
+    this.box('plain', room, BODY, bx0, gx, F, top, bz0, bz0 + 0.04);            // sides
+    this.box('plain', room, BODY, bx0, gx, F, top, bz1 - 0.04, bz1);
+    this.box('plain', room, BODY, bx0, gx, top - 0.06, top, bz0, bz1);          // top
+    this.box('plain', room, PLINTH, bx0, gx - 0.05, F, F + 0.08, bz0 + 0.04, bz1 - 0.04);  // plinth
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(bz1 - bz0 - 0.08, top - F - 0.14), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.95, 1.1) }));
+    back.rotation.y = -Math.PI / 2;
+    back.position.set(gx - 0.062, (F + 0.08 + top - 0.06) / 2, (bz0 + bz1) / 2);
+    this.group.add(back);
+    this.drinksGlow = back;
+    const shelves = [F + 0.08, F + 0.37, F + 0.63];
+    shelves.slice(1).forEach((y) => this.box('plain', room, 0x9ab4bc, bx0 + 0.03, gx - 0.05, y - 0.012, y, bz0 + 0.04, bz1 - 0.04));
+    const rand = rng(77);
+    const DRINKS = [0x2f8a4a, 0xb86a1f, 0x3a6ab8, 0xc0302a, 0xa8acb0, 0xd8b030, 0x7a3a8a];
+    shelves.forEach((y) => {
+      [0.66, 0.785, 0.91].forEach((z) => {
+        const col = DRINKS[Math.floor(rand() * DRINKS.length)];
+        const x = 1.64 + (rand() - 0.5) * 0.06;
+        if (rand() < 0.5) {
+          // bottle: body, shoulder, neck, cap
+          this.shape('plain', room, col, new THREE.CylinderGeometry(0.03, 0.03, 0.15, 12), [x, y + 0.075, z]);
+          this.shape('plain', room, col, new THREE.CylinderGeometry(0.012, 0.03, 0.04, 12), [x, y + 0.17, z]);
+          this.shape('plain', room, col, new THREE.CylinderGeometry(0.012, 0.012, 0.05, 8), [x, y + 0.215, z]);
+          this.shape('plain', room, 0xd8d0c0, new THREE.CylinderGeometry(0.014, 0.014, 0.015, 8), [x, y + 0.245, z]);
+        } else {
+          this.shape('plain', room, col, new THREE.CylinderGeometry(0.032, 0.032, 0.12, 14), [x, y + 0.06, z]);
+          this.shape('plain', room, 0xb8bcc0, new THREE.CylinderGeometry(0.027, 0.032, 0.012, 14), [x, y + 0.126, z]);
+        }
+      });
+    });
+    // Two cans and a bottle opener on top
+    this.shape('plain', room, 0xc0302a, new THREE.CylinderGeometry(0.032, 0.032, 0.12, 14), [1.72, top + 0.06, 0.68]);
+    this.shape('plain', room, 0x3a6ab8, new THREE.CylinderGeometry(0.032, 0.032, 0.12, 14), [1.8, top + 0.06, 0.78]);
+    this.box('plain', room, 0x8e9296, 1.62, 1.66, top, top + 0.008, 0.86, 0.95);
+    // Glass door with a bar handle, and the thermostat lamp
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(bz1 - bz0 - 0.02, top - F - 0.1), new THREE.MeshBasicMaterial({ color: 0xcfe8ff, transparent: true, opacity: 0.07, depthWrite: false }));
+    glass.rotation.y = -Math.PI / 2;
+    glass.position.set(bx0 - 0.004, (F + 0.08 + top) / 2 - 0.01, (bz0 + bz1) / 2);
+    this.group.add(glass);
+    this.box('plain', room, 0x2a2c2e, bx0 - 0.02, bx0, F + 0.08, top - 0.02, bz0, bz0 + 0.025);
+    this.box('plain', room, 0x2a2c2e, bx0 - 0.02, bx0, F + 0.08, top - 0.02, bz1 - 0.025, bz1);
+    this.box('plain', room, 0xb8bcc0, bx0 - 0.05, bx0 - 0.03, F + 0.35, F + 0.72, bz1 - 0.06, bz1 - 0.04);
+    this.box('plain', room, 0xb8bcc0, bx0 - 0.03, bx0 - 0.02, F + 0.36, F + 0.38, bz1 - 0.06, bz1 - 0.04);
+    this.box('plain', room, 0xb8bcc0, bx0 - 0.03, bx0 - 0.02, F + 0.69, F + 0.71, bz1 - 0.06, bz1 - 0.04);
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.012, 0.012), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 2.2, 1.6) }));
+    led.position.set(bx0 - 0.005, top - 0.035, bz0 + 0.08);
+    this.group.add(led);
+    this.obstacles.push([bx0 - 0.05, gx, bz0 - 0.02, bz1 + 0.02]);
+    this.interact('drinks', 1.2, (bz0 + bz1) / 2, 0.95, 'Getränkebox: etwas Kaltes nehmen', 0.5);
+
+    // Neon sign on the aft bulkhead, right of the door, glowing over the sofa
+    const neon = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.22), new THREE.MeshBasicMaterial({
+      map: neonTexture('Chill Zone', '255, 70, 170'), transparent: true, depthWrite: false, color: new THREE.Color(1.2, 1.2, 1.2),
+    }));
+    neon.position.set(1.38, 1.18, CREW.z1 - 0.106);
+    neon.rotation.y = Math.PI;
+    this.group.add(neon);
+    this.neon = neon;
   }
 
   buildCargoBay() {
@@ -1363,6 +1491,10 @@ export class ShipInterior {
     // Console buttons blink
     this.buttons.children.forEach((b) => { b.visible = Math.sin(t * 1.3 + b.userData.phase) > -0.6; });
     this.coffeeLamp.material.color.setRGB(state.coffee > 0 ? 0.3 : 3, state.coffee > 0 ? 3 : 0.6, 0.2);
+    // The neon buzzes with the power, the drinks box light too; red alert drowns the mood
+    const mood = this.flicker * power * (1 - this.alert * 0.6);
+    this.neon.material.color.setScalar(1.2 * mood * (Math.random() < 0.004 ? 0.4 : 1));
+    this.drinksGlow.material.color.setRGB(0.75 * mood, 0.95 * mood, 1.1 * mood);
 
     this.updateCargo(ship);
   }

@@ -17,7 +17,11 @@
   --font-screen: 'VT323', monospace;
   --font-plate: 'Saira Stencil One', sans-serif;
 
+  /* Powder-coat grain: fine light and dark speckle laid over painted metal */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1.6 0 0 0 -0.3 1.6 0 0 0 -0.3 1.6 0 0 0 -0.3 0 0 0 0 0.09'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+
   --metal-surface:
+    var(--grain),
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.02) 0 1px, transparent 1px 3px),
     linear-gradient(180deg, var(--metal-hi) 0%, var(--metal) 28%, #3b382f 100%);
 }
@@ -538,14 +542,46 @@ button:focus-visible {
   opacity: calc(var(--shade) * 0.75);
 }
 
-/* Metal under the console, only visible when looking down */
+/* Under the console, only seen when looking down: the rounded front lip of the console, its lower face
+   with vent grilles and seams, a centre pedestal running down between the knees, and the footwell on
+   either side falling away into the dark */
 .cockpit-skirt {
   position: absolute;
   top: 100%;
   left: -100vw;
   right: -100vw;
   height: 100vh;
-  background: linear-gradient(180deg, #3b382f 0%, #24221d 100%);
+  background:
+    /* front lip: lit top, rounded edge, dark underside */
+    linear-gradient(180deg, #5d594e 0, #47433a 7px, #2c2a25 13px, #141310 19px, rgba(0, 0, 0, 0.5) 24px, transparent 40px) 0 0 / 100% 40px no-repeat,
+    /* vent grilles left and right of the pedestal */
+    repeating-linear-gradient(180deg, #0b0a08 0 3px, #3a3730 3px 4px, #24221d 4px 7px) calc(50% - 380px) 70px / 150px 49px no-repeat,
+    repeating-linear-gradient(180deg, #0b0a08 0 3px, #3a3730 3px 4px, #24221d 4px 7px) calc(50% + 380px) 70px / 150px 49px no-repeat,
+    /* pedestal grille and keypad */
+    repeating-linear-gradient(90deg, #0b0a08 0 3px, #3a3730 3px 4px, #2a2823 4px 8px) 50% 190px / 220px 60px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 4px, #3a3731 4px 5px, #2c2a25 5px 36px, transparent 36px 40px) 50% 290px / 160px 30px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 4px, #3a3731 4px 5px, #2c2a25 5px 36px, transparent 36px 40px) 50% 326px / 160px 30px no-repeat,
+    /* pedestal edges: lit bevel on the left, shadowed on the right */
+    linear-gradient(90deg, transparent calc(50% - 266px), #0b0a08 calc(50% - 266px) calc(50% - 264px), #4d493f calc(50% - 264px), #34312a calc(50% - 256px), transparent calc(50% - 256px) calc(50% + 256px), #1b1a16 calc(50% + 256px), #0b0a08 calc(50% + 264px) calc(50% + 266px), transparent calc(50% + 266px)) 0 128px / 100% 100% no-repeat,
+    /* footwell either side of the pedestal, falling into shadow under the console */
+    linear-gradient(180deg, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.88) 110px) 0 128px / calc(50% - 264px) 100% no-repeat,
+    linear-gradient(180deg, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.88) 110px) 100% 128px / calc(50% - 264px) 100% no-repeat,
+    /* panel seam and fasteners across the lower face */
+    radial-gradient(circle at 50% 50%, #8f8a7a 0 1px, #4f4b41 2px, #1a1814 3.5px, transparent 4.5px) 30px 112px / 120px 12px repeat-x,
+    linear-gradient(180deg, transparent 105px, #0e0d0b 105px 107px, rgba(255, 255, 255, 0.06) 107px 108px, transparent 108px) 0 0 / 100% 100% no-repeat,
+    /* shadow thrown by the lip onto the face below */
+    linear-gradient(180deg, transparent 18px, rgba(0, 0, 0, 0.55) 22px, transparent 60px) 0 0 / 100% 60px no-repeat,
+    /* the lower console face, getting darker further from the canopy's light */
+    var(--grain),
+    linear-gradient(180deg, #34312a 0%, #26241f 150px, #1c1a16 100%);
+}
+
+.cockpit-skirt::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 20px, rgba(0, 0, 0, 0.45) 60%, rgba(0, 0, 0, 0.75) 100%);
+  opacity: calc(0.6 + var(--shade) * 0.4);
 }
 
 /* ==========================================================================
@@ -1153,19 +1189,29 @@ button:focus-visible {
   min-width: 0;
 }
 
-/* Side VDUs: housed in the console wings, hugging the binnacle */
+/* Side VDUs: each in its own moulded housing set into the console wings, hugging the binnacle and
+   angled a little toward the pilot, so the outer edge comes forward */
 .dash-side {
   height: 222px;
-  padding: 10px 12px 0;
-  border-radius: 6px 6px 0 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.05) 40%);
-  box-shadow: inset 0 0 0 999px rgba(0, 0, 0, calc(var(--shade) * 0.55)), inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  padding: 19px 14px 6px;
+  border-radius: 10px 10px 0 0;
+  background:
+    var(--grain),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0, transparent 30px),
+    linear-gradient(180deg, #3a3730 0%, #2f2c26 55%, #282620 100%);
+  box-shadow:
+    inset 0 0 0 999px rgba(0, 0, 0, calc(var(--shade) * 0.55)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 1px 0 0 rgba(255, 255, 255, 0.05),
+    inset -1px 0 0 rgba(0, 0, 0, 0.45),
+    0 0 0 1px #0d0c0a,
+    0 0 0 3px rgba(0, 0, 0, 0.25);
   max-width: 470px;
   width: 100%;
 }
 
-.dash-left { justify-self: end; }
-.dash-right { justify-self: start; }
+.dash-left { justify-self: end; transform: perspective(1200px) rotateY(6deg); transform-origin: 100% 100%; }
+.dash-right { justify-self: start; transform: perspective(1200px) rotateY(-6deg); transform-origin: 0 100%; }
 
 .dash-panel .vdu {
   flex: 1;
@@ -1300,9 +1346,9 @@ button:focus-visible {
 
 .binnacle {
   height: 280px;
-  padding: 12px 18px 0;
+  padding: 14px 18px 0;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 /* Annunciator: backlit legend caps, dark until their condition is true */
@@ -1354,7 +1400,7 @@ button:focus-visible {
   grid-template-columns: 58px 1fr 58px;
   gap: 12px;
   width: 100%;
-  height: 160px;
+  height: 146px;
 }
 
 /* Column gauges: segmented LED columns in a recessed slot, legend below */
@@ -1449,8 +1495,8 @@ button:focus-visible {
 }
 
 .radar-scope {
-  width: 116px;
-  height: 116px;
+  width: 104px;
+  height: 104px;
   border-radius: 50%;
   position: relative;
   overflow: hidden;
@@ -1557,6 +1603,467 @@ button:focus-visible {
 .ledger {
   border-top: 1px solid var(--phosphor-faint);
   padding-top: 4px;
+}
+
+/* ---- Hardware: screen bezels, glareshield, standby gauges, breakers, toggles --- */
+
+/* Every console screen sits behind a moulded bezel: a dark gap, a stepped frame whose lower chamfer
+   catches the light from the canopy and whose upper lip throws a shadow onto the glass */
+.cockpit-dashboard .vdu {
+  box-shadow:
+    inset 0 0 22px rgba(0, 0, 0, 0.95),
+    inset 0 0 2px rgba(92, 255, 122, 0.35),
+    inset 0 4px 7px rgba(0, 0, 0, 0.85),
+    0 0 0 2px #070605,
+    0 0 0 4px #1b1915,
+    0 0 0 6px #2e2b25,
+    0 1.5px 0 6px #575246,
+    0 -1px 0 6px #12100d,
+    0 0 0 7px #0b0a08;
+}
+
+/* Glass in front of the phosphor: a broad reflection of the canopy, brighter the more light falls in */
+.cockpit-layer .vdu::before {
+  background:
+    linear-gradient(172deg, rgba(225, 235, 255, 0.11) 0%, rgba(225, 235, 255, 0.035) 26%, transparent 40%),
+    radial-gradient(ellipse 60% 40% at 78% 0%, rgba(225, 235, 255, 0.06), transparent 70%),
+    linear-gradient(180deg, transparent 70%, rgba(var(--fill-rgb), 0.05) 100%);
+  opacity: calc(0.45 + var(--console) * 0.9 + var(--fill-front) * 0.5);
+}
+
+/* Panel legends are backlit: in the dark they glow warm, like the integral lighting of a real panel */
+.cockpit-layer .plate-label,
+.cockpit-layer .column-label,
+.cockpit-layer .dial-label,
+.cockpit-layer .guard-label,
+.cockpit-layer .cb b,
+.cockpit-layer .tg b,
+.cockpit-layer .sc-title {
+  color: color-mix(in srgb, var(--paint), #fff1cf calc(var(--shade) * 70%));
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.7), 0 0 5px rgba(255, 214, 150, calc(var(--shade) * 0.6));
+}
+
+/* Floodlights under the glareshield come on as the cockpit falls dark: warm pools on the console */
+.cl-flood {
+  background:
+    radial-gradient(ellipse 380px 150px at 50% 0, rgba(255, 214, 160, 0.16), transparent 70%),
+    radial-gradient(ellipse 520px 170px at calc(50% - 560px) var(--side-top), rgba(255, 214, 160, 0.11), transparent 70%),
+    radial-gradient(ellipse 520px 170px at calc(50% + 560px) var(--side-top), rgba(255, 214, 160, 0.11), transparent 70%);
+  opacity: var(--shade);
+}
+
+/* Glareshield: a padded vinyl hood along the top edge of the console. Five pieces follow the casting's
+   outline (wing, slope, binnacle, slope, wing); the slopes are skewed so the padding runs along them.
+   It rises above the console edge and overhangs the instruments, and its shadow falls on the screens. */
+.glareshield {
+  --gs-up: 15px;
+  --gs-t: 25px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(-1 * var(--gs-up));
+  height: calc(var(--side-top) + var(--gs-t) + 2px);
+  z-index: 3;
+  pointer-events: none;
+  will-change: transform;
+  filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.75)) drop-shadow(0 10px 9px rgba(0, 0, 0, 0.55));
+}
+
+.gs-seg {
+  position: absolute;
+  height: var(--gs-t);
+  top: var(--side-top);
+  background:
+    /* stitching along the front roll */
+    repeating-linear-gradient(90deg, rgba(196, 186, 164, 0.42) 0 4px, transparent 4px 7px) 0 11px / 100% 1px no-repeat,
+    linear-gradient(180deg,
+      #2b2925 0%,            /* top surface, seen from above */
+      #22201d 38%,
+      #3d3a34 52%,           /* the padded roll catches the light */
+      #2a2824 64%,
+      #121110 80%,           /* underside, facing down onto the panel */
+      #0a0908 100%);
+  border-radius: 2px;
+}
+
+/* Sun through the canopy on the hood's top surface and roll; darkness when little light reaches it */
+.gs-seg::before,
+.gs-seg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.gs-seg::before {
+  background: linear-gradient(180deg, rgba(255, 240, 214, 0.2) 0%, rgba(255, 240, 214, 0.08) 40%, rgba(255, 240, 214, 0.3) 52%, transparent 66%);
+  opacity: var(--console);
+}
+
+.gs-seg::after {
+  background:
+    linear-gradient(180deg, rgba(var(--fill-rgb), 0.16) 0%, rgba(var(--fill-rgb), 0.22) 52%, transparent 66%);
+  opacity: calc(var(--fill-front) * 0.8);
+}
+
+.gs-wing-l { left: 0; width: calc(50% - var(--hump) - 46px); }
+.gs-wing-r { right: 0; width: calc(50% - var(--hump) - 46px); }
+.gs-hump { top: 0; left: calc(50% - var(--hump)); width: calc(var(--hump) * 2); border-radius: 4px 4px 2px 2px; }
+
+/* the slopes rise 52 px (--side-top) over 46 px: skewY by atan(52 / 46) */
+.gs-diag-l,
+.gs-diag-r {
+  width: 47px;
+  transform-origin: 0 0;
+  border-radius: 0;
+}
+.gs-diag-l { left: calc(50% - var(--hump) - 46.5px); transform: skewY(-48.5deg); }
+.gs-diag-r { left: calc(50% + var(--hump) - 0.5px); top: 0; transform: skewY(48.5deg); }
+
+/* ---- Standby gauges, a rotary and a guarded switch at the foot of the binnacle ---- */
+
+.binnacle-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: -2px;
+}
+
+.foot-group {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 112px;
+}
+.foot-group:last-child { justify-content: flex-end; }
+
+/* Round gauge behind its own glass: steel bezel, black face, 270° scale with a coloured zone */
+.dial {
+  --v: 0;
+  --zone: #c8402c;
+  --zone-from: 224deg;
+  --zone-to: 270deg;
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #0c0c0b 0 60%, #050505 70%, #23211d 71%, #5d594f 76%, #8a8577 80%, #3a3731 86%, #0b0a08 91%);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 4px rgba(0, 0, 0, 0.7);
+}
+
+#dial-fuel { --zone-from: 0deg; --zone-to: 38deg; }
+#dial-reactor { --zone: #e0a020; --zone-from: 216deg; }
+
+/* scale: ticks every 27°, the zone painted under them, the gap at the bottom left blank */
+.dial::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background:
+    conic-gradient(from 135deg, #0c0c0b 0 90deg, transparent 90deg),
+    repeating-conic-gradient(from 224.3deg, rgba(232, 226, 208, 0.9) 0 1.4deg, transparent 1.4deg 27deg),
+    conic-gradient(from 225deg, transparent 0 var(--zone-from), var(--zone) var(--zone-from) var(--zone-to), transparent var(--zone-to));
+  -webkit-mask: radial-gradient(circle, transparent 0 66%, #000 67% 88%, transparent 89%);
+  mask: radial-gradient(circle, transparent 0 66%, #000 67% 88%, transparent 89%);
+}
+
+/* glass: one soft highlight at the top left */
+.dial::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse 70% 50% at 34% 22%, rgba(255, 255, 255, 0.16), transparent 70%);
+  opacity: calc(0.5 + var(--console) * 0.8);
+  pointer-events: none;
+}
+
+.dial-needle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 15px;
+  margin-left: -1px;
+  transform-origin: 50% 0;
+  transform: rotate(calc(45deg + var(--v) * 270deg));
+  background: linear-gradient(180deg, #e8dcc0 0 30%, #ffb000 30%);
+  border-radius: 1px;
+  box-shadow: 0 0 3px rgba(255, 176, 0, 0.6);
+  transition: transform 0.25s ease-out;
+  z-index: 1;
+}
+
+/* hub cap */
+.dial-needle::after {
+  content: '';
+  position: absolute;
+  left: -2.5px;
+  top: -3.5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #9a9585, #2a2823 70%);
+}
+
+.dial-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  font-family: var(--font-plate);
+  font-size: 6.5px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  line-height: 1;
+}
+
+/* Guarded toggle: a red hinged cover over the emergency-cooling switch; it flips up while ice boils off */
+.guarded {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 44px;
+  border-radius: 3px;
+  background: radial-gradient(circle at 50% 46%, #6d685c 0 4px, #2a2823 5px, #15130f 7px, transparent 8px), #1f1d19;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.guard-switch {
+  position: absolute;
+  left: 50%;
+  top: 9px;
+  width: 4px;
+  height: 12px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #6e6a5f, #e2ddcf 45%, #77736a);
+  transform-origin: 50% 100%;
+  transition: transform 0.15s;
+}
+
+.guarded.open .guard-switch { transform: translateY(8px) scaleY(-1); }
+
+.guard-cover {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 3px;
+  height: 31px;
+  border-radius: 6px 6px 2px 2px;
+  background:
+    repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.18) 0 3px, transparent 3px 6px) 0 100% / 100% 7px no-repeat,
+    linear-gradient(90deg, #8e1d14, #d8402c 40%, #b02a1c 70%, #7a160f);
+  box-shadow: inset 0 1px 0 rgba(255, 190, 170, 0.5), 0 2px 3px rgba(0, 0, 0, 0.6);
+  transform-origin: 50% 0;
+  transform: perspective(80px) rotateX(0deg);
+  transition: transform 0.2s ease-out;
+  opacity: 0.94;
+}
+
+.guarded.open .guard-cover { transform: perspective(80px) rotateX(-70deg); }
+
+.guard-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  font-family: var(--font-plate);
+  font-size: 7px;
+  letter-spacing: 0.06em;
+  text-align: center;
+  line-height: 1;
+}
+
+/* ---- Side consoles: breaker panels beside the seat, angled up toward the pilot -------- */
+
+.side-console {
+  position: absolute;
+  top: calc(var(--side-top) + 40px);
+  width: 430px;
+  padding: 14px 20px 10px;
+  border-radius: 6px;
+  background:
+    var(--grain),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 40px),
+    linear-gradient(180deg, #34312b 0%, #2a2823 100%);
+  box-shadow:
+    inset 0 0 0 999px rgba(0, 0, 0, calc(var(--shade) * 0.55)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.5),
+    0 0 0 1px #0d0c0a,
+    0 6px 14px rgba(0, 0, 0, 0.45);
+}
+
+/* the outer edge comes toward the pilot; placed clear of the side VDU however wide it is */
+.side-console.left {
+  right: calc(50% + 302px + min(470px, 47.6vw - 302px) + 34px);
+  transform: perspective(900px) rotateY(24deg);
+  transform-origin: 100% 50%;
+}
+
+.side-console.right {
+  left: calc(50% + 302px + min(470px, 47.6vw - 302px) + 34px);
+  transform: perspective(900px) rotateY(-24deg);
+  transform-origin: 0 50%;
+}
+
+.sc-title {
+  font-family: var(--font-plate);
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(217, 210, 189, 0.25);
+}
+
+.cb-row {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  margin-bottom: 9px;
+}
+
+.cb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.cb b {
+  font-family: var(--font-plate);
+  font-weight: 400;
+  font-size: 7.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+/* breaker: a black cap in a collar; tripped, it stands proud and shows its white band */
+.cb i {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #4a4741 0 1.5px, #1b1a17 3.5px, #0c0b0a 6px, #3c3933 6.5px, #1a1815 7.5px);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+.cb.popped i {
+  background: radial-gradient(circle at 40% 35%, #55524b 0 1.5px, #1f1e1a 3.5px, #0c0b0a 5px, #f2eee4 5.3px 6.6px, #3c3933 7px, #1a1815 7.5px);
+  box-shadow: 0 3px 3px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(0, 0, 0, 0.4);
+  transform: translateY(-1px) scale(1.08);
+}
+
+.cb.popped b { color: #ff9a80; }
+
+/* Fire handle: yellow and black T-grip on the engine panel */
+.fire-handle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.fire-handle i {
+  width: 74px;
+  height: 16px;
+  border-radius: 4px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.35), transparent 40%, rgba(0, 0, 0, 0.35)),
+    repeating-linear-gradient(-45deg, #e8b400 0 6px, #141210 6px 12px);
+  box-shadow: 0 2px 3px rgba(0, 0, 0, 0.7), 0 0 0 1px #0b0a08;
+}
+
+.fire-handle b {
+  font-family: var(--font-plate);
+  font-weight: 400;
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  color: #e8b400;
+}
+
+/* Quarter-turn fasteners in the panel corners */
+.dzus {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background:
+    linear-gradient(90deg, transparent 40%, rgba(0, 0, 0, 0.8) 40% 60%, transparent 60%),
+    radial-gradient(circle at 35% 30%, #b3ad9a 0 1px, #6f6a5c 2.5px, #2a2722 4.5px);
+}
+.dzus.tl { top: 5px; left: 5px; }
+.dzus.tr { top: 5px; right: 5px; }
+.dzus.bl { bottom: 5px; left: 5px; }
+.dzus.br { bottom: 5px; right: 5px; }
+
+/* ---- Overhead panel: toggle rows flank the three switches ---------------------- */
+
+.overhead-flank {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 250px;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 4px 14px 6px;
+  pointer-events: none;
+  background: var(--metal-surface);
+  border: 1px solid #15130f;
+  border-top: 0;
+  box-shadow: inset 0 0 0 999px rgba(0, 0, 0, calc(var(--shade) * 0.7 + 0.08)), inset 0 -2px 0 rgba(0, 0, 0, 0.45), 0 6px 18px rgba(0, 0, 0, 0.6);
+}
+
+.overhead-flank.left { right: calc(100% - 1px); border-radius: 0 0 0 6px; }
+.overhead-flank.right { left: calc(100% - 1px); border-radius: 0 0 6px 0; }
+
+.tg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+/* toggle: a hex nut with a chromed bat lever, up for on */
+.tg i {
+  position: relative;
+  width: 14px;
+  height: 18px;
+  background: radial-gradient(circle at 50% 70%, #8b8676 0 2px, #4b473e 3.5px, #1a1814 5.5px, transparent 6.5px);
+}
+
+.tg i::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 1px;
+  width: 4px;
+  height: 11px;
+  border-radius: 2px 2px 1px 1px;
+  background: linear-gradient(90deg, #6a665c, #f0ece0 45%, #7d796f);
+  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.5);
+}
+
+.tg.off i::after {
+  top: 11px;
+  height: 7px;
+  border-radius: 1px 1px 2px 2px;
+}
+
+.tg b {
+  font-family: var(--font-plate);
+  font-weight: 400;
+  font-size: 7px;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -1976,6 +2483,22 @@ button:focus-visible {
     clip-path: none;
   }
 
+  /* no binnacle hump to follow, no room beside the screens */
+  .glareshield,
+  .side-console,
+  .overhead-flank {
+    display: none;
+  }
+
+  .dash-left,
+  .dash-right {
+    transform: none;
+  }
+
+  .binnacle-foot {
+    display: none;
+  }
+
   .binnacle {
     grid-column: 1 / -1;
     order: -1;
@@ -2004,6 +2527,7 @@ button:focus-visible {
   .dash-side {
     height: 128px;
     max-width: none;
+    padding-top: 10px;
   }
 
   .dash-left,

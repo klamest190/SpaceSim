@@ -23,6 +23,10 @@ const DAMPER_LEAK = 0.0035;  // share of the ship's acceleration (world units = 
 const MAX_FELT = 2.6;        // m/s², what the dampers never let past
 const LOOK_SENS = 0.0021;
 const STAND_SPOT = new THREE.Vector3(0.82, FLOOR_Y, -4.0);
+// The lounge sofa: where the eye rests, facing the glass floor; where you stand when you get up
+const SOFA_EYE = new THREE.Vector3(1.6, FLOOR_Y + 1.1, 1.97);
+const SOFA_YAW = Math.PI / 2;
+const SOFA_STAND = new THREE.Vector3(0.88, FLOOR_Y, 1.97);
 const ALERT_REPEAT = 3.2;    // seconds between klaxons
 
 const _v = new THREE.Vector3();
@@ -59,7 +63,7 @@ export class OnFoot {
     game.scene.add(this.interior.group);
 
     this.active = false;     // out of the seat, including the stand-up and sit-down moves
-    this.phase = null;       // 'standing' | 'walking' | 'sitting'
+    this.phase = null;       // 'standing' | 'walking' | 'sitting' | 'lounge-in' | 'lounging' | 'lounge-out'
     this.t = 0;
     this.pos = new THREE.Vector3();  // feet, ship metres
     this.vel = new THREE.Vector3();
@@ -75,6 +79,7 @@ export class OnFoot {
     this.from = { eye: new THREE.Vector3(), yaw: 0, pitch: 0 };
     this.to = { eye: new THREE.Vector3(), yaw: 0, pitch: 0 };
     this.coffee = 0;
+    this.drinks = 0;
     this.alertKind = '';
     this.alertTimer = 0;
     this.hintTimer = 0;
@@ -144,6 +149,7 @@ export class OnFoot {
 
   toggle() {
     if (!this.active) this.standUp();
+    else if (this.phase === 'lounging') this.leaveSofa();
     else if (this.phase === 'walking') {
       if (this.focus && this.focus.id === 'seat') this.sit();
       else {
@@ -222,6 +228,35 @@ export class OnFoot {
     this.promptEl.classList.add('hidden');
   }
 
+  // Down onto the lounge sofa: the view settles on the glass floor, the mouse still looks around
+  sitOnSofa() {
+    if (!this.active || this.phase !== 'walking') return;
+    this.phase = 'lounge-in';
+    this.t = 0;
+    this.from.eye.copy(this.eye);
+    this.from.yaw = wrapAngle(this.yaw);
+    this.from.pitch = this.pitch;
+    this.to.eye.copy(SOFA_EYE);
+    this.to.yaw = SOFA_YAW;
+    this.to.pitch = -0.42;
+    this.vel.set(0, 0, 0);
+    this.jumpY = this.vy = 0;
+    this.promptEl.classList.add('hidden');
+    sfx.footstep(false, false);
+  }
+
+  leaveSofa() {
+    if (this.phase !== 'lounging') return;
+    this.phase = 'lounge-out';
+    this.t = 0;
+    this.from.eye.copy(this.eye);
+    this.from.yaw = this.yaw;
+    this.from.pitch = this.pitch;
+    this.to.eye.set(SOFA_STAND.x, FLOOR_Y + EYE_HEIGHT, SOFA_STAND.z);
+    this.to.yaw = SOFA_YAW;
+    this.to.pitch = -0.1;
+  }
+
   // Back in the seat: the cockpit takes over again
   finishSit(silent = false) {
     if (!this.active) return;
@@ -263,6 +298,8 @@ export class OnFoot {
       this.yaw -= look.x * sens;
       this.pitch = THREE.MathUtils.clamp(this.pitch - look.y * sens * (pilotSettings.invertY ? -1 : 1), -1.45, 1.45);
       this.walk(dt);
+    } else if (this.phase === 'lounging') {
+      this.lounge(look);
     } else {
       this.animate(dt);
     }
@@ -283,6 +320,7 @@ export class OnFoot {
     it.updateScreens(dt, this.screenInfo());
     this.updateHud(dt);
     if (this.coffee > 0) this.coffee -= dt;
+    if (this.drinks > 0) this.drinks -= dt;
   }
 
   // The ship's own acceleration (not gravity: the whole ship falls with you), mostly swallowed by the dampers
@@ -302,7 +340,7 @@ export class OnFoot {
   }
 
   animate(dt) {
-    const dur = this.phase === 'standing' ? STAND_TIME : SIT_TIME;
+    const dur = this.phase === 'standing' ? STAND_TIME : this.phase === 'lounge-out' ? STAND_TIME * 0.8 : SIT_TIME;
     this.t = Math.min(1, this.t + dt / dur);
     const k = smooth(this.t);
     this.eye.lerpVectors(this.from.eye, this.to.eye, k);
@@ -315,6 +353,12 @@ export class OnFoot {
       if (this.phase === 'standing') {
         this.phase = 'walking';
         this.pos.copy(STAND_SPOT);
+      } else if (this.phase === 'lounge-in') {
+        this.phase = 'lounging';
+      } else if (this.phase === 'lounge-out') {
+        this.phase = 'walking';
+        this.pos.copy(SOFA_STAND);
+        this.yaw = this.to.yaw;
       } else {
         this.finishSit();
       }
@@ -374,6 +418,16 @@ export class OnFoot {
     this.updateFocus();
   }
 
+  // Sitting back on the sofa: look around within the reach of a turned head, any step gets you up
+  lounge(look) {
+    const sens = LOOK_SENS * pilotSettings.sensitivity;
+    this.yaw = THREE.MathUtils.clamp(this.yaw - look.x * sens, SOFA_YAW - 1.7, SOFA_YAW + 1.7);
+    this.pitch = THREE.MathUtils.clamp(this.pitch - look.y * sens * (pilotSettings.invertY ? -1 : 1), -1.2, 1.0);
+    this.eye.copy(SOFA_EYE);
+    const w = controls.walk;
+    if (w.fwd || w.back || w.left || w.right || w.jump) this.leaveSofa();
+  }
+
   onGlass() {
     return Math.abs(this.pos.x) < 0.6 && this.pos.z > 0.65 && this.pos.z < 2.15;
   }
@@ -428,11 +482,35 @@ export class OnFoot {
   }
 
   use() {
+    if (this.active && this.phase === 'lounging') { this.leaveSofa(); return; }
     if (!this.active || this.phase !== 'walking' || !this.focus) return;
     const g = this.game;
     const ship = g.ship;
     const id = this.focus.id;
     if (id === 'seat') { this.sit(); return; }
+    if (id === 'sofa') {
+      if (this.alertKind && this.alertKind !== 'heat') {
+        sfx.denied();
+        g.hud.toast('Jetzt chillen? Draußen ist Alarm!', 'warn');
+        return;
+      }
+      this.sitOnSofa();
+      return;
+    }
+    if (id === 'drinks') {
+      if (this.drinks > 0) return;
+      this.drinks = 2;
+      sfx.drink();
+      const lines = [
+        'Eine eiskalte Kometenbrause. Zischt wie ein Leck, schmeckt nach Kirsche.',
+        'Ein Titan-Pils, gebraut in der Raffinerie. Herb, mit einem Hauch Methan im Abgang.',
+        'Eine Dose Synthcola. Koffein für die nächste Wache.',
+        'Europa-Quellwasser, angeblich aus dem Eis gebohrt. Steht jedenfalls auf dem Etikett.',
+        'Der letzte Mars-Cidre. Rötlich, säuerlich, für besondere Anlässe.',
+      ];
+      g.hud.toast(lines[Math.floor(Math.random() * lines.length)], 'info');
+      return;
+    }
     if (id.startsWith('crew:')) { g.crew.talk(id.slice(5)); return; }
     if (id.startsWith('window:')) { g.hud.toast(this.describeView(id.slice(7)), 'info'); return; }
     if (id === 'coffee') {
@@ -607,7 +685,10 @@ export class OnFoot {
     this.roomEl.textContent = `${it.roomName(this.eye.z)}${this.alertText ? ` · ${this.alertText}` : ''}`;
     this.roomEl.classList.toggle('alert', !!this.alertText);
     const f = this.phase === 'walking' ? this.focus : null;
-    if (f && f.prompt) {
+    if (this.phase === 'lounging') {
+      this.promptEl.textContent = '[E] Aufstehen · Maus: umschauen';
+      this.promptEl.classList.remove('hidden');
+    } else if (f && f.prompt) {
       const key = f.id === 'status' || f.id === 'manifest' ? '' : '[E] ';
       this.promptEl.textContent = `${key}${f.id === 'reactor' ? 'Reaktor: Notkühlung (1 t Eis)' : f.prompt}`;
       this.promptEl.classList.remove('hidden');

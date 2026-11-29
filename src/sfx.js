@@ -235,6 +235,16 @@ class SFX {
     this.tone(t + 2.5, 'sine', 1200, 1200, 0.12, 0.05, { reverb: 0.3 });
   }
 
+  // The drinks box: the door seal letting go, a bottle clinking, a cap hissing off
+  drink() {
+    if (!this.ready) return;
+    const t = a.now;
+    this.burst(t, 'brown', 'lowpass', 400, 0.8, 0.12, 0.06, { reverb: 0.1 });
+    this.tone(t + 0.25, 'sine', 2400, 2350, 0.18, 0.04, { reverb: 0.35 });
+    this.tone(t + 0.31, 'sine', 3100, 3050, 0.12, 0.025, { reverb: 0.35 });
+    this.burst(t + 0.7, 'white', 'highpass', 4500, 0.6, 0.32, 0.07, { reverb: 0.15, attack: 0.01 });
+  }
+
   squelch() {
     if (!this.ready) return;
     const t = a.now;

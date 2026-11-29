@@ -95,6 +95,8 @@
 
       <!-- Overhead switch panel -->
       <div class="hud-top-bar">
+        <div class="overhead-flank left" id="overhead-left" aria-hidden="true"></div>
+        <div class="overhead-flank right" id="overhead-right" aria-hidden="true"></div>
         <button id="btn-fa" class="hud-btn active" title="Stabilisator [F]">STABILISATOR [F]</button>
         <button id="btn-mute" class="hud-btn" title="Ton an/aus [M]">AUDIO [M]</button>
         <button id="btn-help" class="hud-btn" title="Flughandbuch ein/aus [H]">HANDBUCH [H]: AUS</button>
@@ -156,7 +158,16 @@
       <!-- Bottom console: target VDU left, raised centre binnacle (lamps, gauges, radar), ship VDU right -->
       <div class="cockpit-dashboard">
         <div class="console-shell" aria-hidden="true"></div>
-        <div class="console-light" aria-hidden="true"><span class="cl-shade"></span><span class="cl-sun"></span><span class="cl-fill"></span></div>
+        <div class="console-light" aria-hidden="true"><span class="cl-shade"></span><span class="cl-sun"></span><span class="cl-fill"></span><span class="cl-flood"></span></div>
+
+        <!-- Padded glareshield along the console's top edge, overhanging the instruments -->
+        <div class="glareshield" aria-hidden="true">
+          <span class="gs-seg gs-wing-l"></span><span class="gs-seg gs-diag-l"></span><span class="gs-seg gs-hump"></span><span class="gs-seg gs-diag-r"></span><span class="gs-seg gs-wing-r"></span>
+        </div>
+
+        <!-- Side consoles beside the seat: breaker panels, seen when looking left or right (filled by ui.js) -->
+        <div class="side-console left" id="side-console-left" aria-hidden="true"></div>
+        <div class="side-console right" id="side-console-right" aria-hidden="true"></div>
 
         <!-- Target VDU: rotating wireframe of what is locked, and its numbers -->
         <div class="dash-panel dash-side dash-left">
@@ -222,7 +233,17 @@
               <span class="column-value" id="act-speed-val">0 km/s</span>
             </div>
           </div>
-          <button id="btn-autopilot" class="metal-btn autopilot-btn" title="Hinfliegen [X]">Hinfliegen [X]</button>
+          <div class="binnacle-foot">
+            <div class="foot-group">
+              <div class="dial" id="dial-fuel" title="Treibstoff"><i class="dial-needle"></i><span class="dial-label">SPRIT</span></div>
+              <div class="dial" id="dial-heat" title="Radiatortemperatur"><i class="dial-needle"></i><span class="dial-label">TEMP</span></div>
+            </div>
+            <button id="btn-autopilot" class="metal-btn autopilot-btn" title="Hinfliegen [X]">Hinfliegen [X]</button>
+            <div class="foot-group">
+              <div class="dial" id="dial-reactor" title="Reaktorleistung"><i class="dial-needle"></i><span class="dial-label">REAKT</span></div>
+              <div class="guarded" id="guard-vent" title="Notkühlung [L]"><i class="guard-switch"></i><i class="guard-cover"></i><span class="guard-label">KÜHL</span></div>
+            </div>
+          </div>
         </div>
 
         <!-- Ship VDU: plan view with shield arcs, gun energy, account and hold -->

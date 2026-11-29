@@ -184,6 +184,15 @@ export class UI {
     this.boostBar = document.getElementById('boost-bar');
     this.sysLamps = {};
     document.querySelectorAll('#sys-lamps [data-sys]').forEach((el) => { this.sysLamps[el.dataset.sys] = el; });
+    this.buildPanelHardware();
+    this.dials = {
+      fuel: document.getElementById('dial-fuel'),
+      heat: document.getElementById('dial-heat'),
+      reactor: document.getElementById('dial-reactor'),
+    };
+    this.dialValues = { fuel: -1, heat: -1, reactor: -1 };
+    this.reactorLoad = 0.15;
+    this.guardVent = document.getElementById('guard-vent');
     this.targetBars = document.getElementById('target-bars');
     this.targetShieldBar = document.getElementById('target-shield-bar');
     this.targetHullBar = document.getElementById('target-hull-bar');
@@ -540,6 +549,7 @@ export class UI {
     if (!external) {
       this.swingCockpit(ship, camera);
       this.lightCockpit(ship, solarSystem);
+      this.updatePanelHardware(ship);
     } else if (this.commVdu.style.transform) {
       this.commVdu.style.transform = '';
     }
@@ -770,6 +780,64 @@ export class UI {
       '--fill-below': q(fillBelow),
       '--shade': q(1 - lightLevel),
     });
+  }
+
+  // Breaker panels on the side consoles and toggle rows on the overhead panel: built once from legend lists.
+  // The first four breakers on the left guard the ship's systems and pop out when one fails.
+  buildPanelHardware() {
+    const breakers = (id, title, rows, extra = '') => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.innerHTML = `<div class="sc-title">${title}</div>` + rows.map((row) => `<div class="cb-row">${row.map((cell) => {
+        const [label, sys] = cell.split(':');
+        return `<span class="cb"${sys ? ` data-sys="${sys}"` : ''}><b>${label}</b><i></i></span>`;
+      }).join('')}</div>`).join('') + extra + '<span class="dzus tl"></span><span class="dzus tr"></span><span class="dzus bl"></span><span class="dzus br"></span>';
+    };
+    breakers('side-console-left', 'Bordnetz · Sicherungen', [
+      ['ANT:engine', 'WAF:weapons', 'SEN:sensors', 'SPR:warp', 'SCHILD', 'RADAR', 'KOMM', 'TRAKT'],
+      ['LEBEN', 'O₂', 'HEIZ', 'LICHT', 'PUMPE', 'BUS A', 'BUS B', 'NOT'],
+    ]);
+    breakers('side-console-right', 'Triebwerk · Reaktor', [
+      ['ZÜND', 'INJ 1', 'INJ 2', 'KÜHL', 'REAKT', 'NACHBR', 'RCS V', 'RCS H'],
+      ['TANK', 'PUMPE', 'MAG', 'LASER L', 'LASER R', 'RAK', 'TK', 'TRAKT'],
+    ], '<div class="fire-handle"><i></i><b>FEUER · ZIEHEN</b></div>');
+    this.breakers = {};
+    document.querySelectorAll('#side-console-left .cb[data-sys]').forEach((el) => { this.breakers[el.dataset.sys] = el; });
+
+    const toggles = (id, list) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.innerHTML = list.map((cell) => {
+        const [label, state] = cell.split(':');
+        return `<span class="tg${state === 'aus' ? ' off' : ''}"><i></i><b>${label}</b></span>`;
+      }).join('');
+    };
+    toggles('overhead-left', ['POS', 'STROBE', 'KABINE', 'FLUT', 'SCHEINW:aus']);
+    toggles('overhead-right', ['BATT 1', 'BATT 2', 'GEN', 'HILFS:aus', 'AVIONIK']);
+  }
+
+  // Analogue standby gauges, popped breakers and the emergency-cooling guard: written only when they change
+  updatePanelHardware(ship) {
+    const heat = this.game.heat;
+    const target = Math.min(1, Math.abs(ship.throttle) * 0.75 + (ship.boosting ? 0.25 : 0) + (ship.autopilotActive && !ship.isHolding() ? 0.55 : 0) + 0.1);
+    this.reactorLoad += (target - this.reactorLoad) * 0.06;
+    const values = {
+      fuel: ship.fuel / ship.maxFuel,
+      heat: heat ? heat.heat / 1.2 : 0.15,
+      reactor: this.reactorLoad,
+    };
+    Object.entries(values).forEach(([k, v]) => {
+      const q = Math.round(THREE.MathUtils.clamp(v, 0, 1) * 200) / 200;
+      if (this.dialValues[k] === q || !this.dials[k]) return;
+      this.dialValues[k] = q;
+      this.dials[k].style.setProperty('--v', q);
+    });
+    Object.entries(this.breakers).forEach(([k, el]) => {
+      const popped = ship.systems[k] < 0.35;
+      if (el.classList.contains('popped') !== popped) el.classList.toggle('popped', popped);
+    });
+    const open = !!(heat && heat.ventPause > 0);
+    if (this.guardVent && this.guardVent.classList.contains('open') !== open) this.guardVent.classList.toggle('open', open);
   }
 
   // Write a frame piece's light only when it changed, to keep style work off most frames
