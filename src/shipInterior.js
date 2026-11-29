@@ -17,6 +17,41 @@ export const CEIL_Y = 1.75;
 export const SEAT_POS = new THREE.Vector3(0, FLOOR_Y, -4.0);  // floor point under the pilot seat
 export const SEATED_EYE = new THREE.Vector3(0, 0.5, -4.0);    // = the cockpit camera, (0, 0.05, -0.4) units
 
+// The pilot's instruments in 3D: where each panel of the cockpit sits on the bridge, in metres. The live panels
+// (target, binnacle, ship, breakers, overhead) are placed here as CSS planes by cockpit3d.js; the interior puts
+// a housing behind each, and a canvas screen of its own that stands in for the panel while you walk around.
+// w and h are the panel's size at PANEL_PX metres per CSS pixel.
+export const PANEL_PX = 0.00125;
+function panelPose(pos, w, h, q) { return { pos: new THREE.Vector3(...pos), w, h, q }; }
+function eulerQ(tilt, rotY) { return new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, rotY, 0, 'YXZ')); }
+// A panel facing n, its top edge toward up
+function basisQ(n, up) {
+  const z = new THREE.Vector3(...n).normalize();
+  const x = new THREE.Vector3(...up).cross(z).normalize();
+  const y = z.clone().cross(x);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+const DASH_TILT = -0.34;   // the panels lean back to face the pilot's eye
+const WING_TILT = -0.26;
+const DASH_Z = -4.95;      // the inner edges of the side panels
+const WING_YAW = 0.25;     // the side panels turn in toward the seat
+const WING_K = 0.92;       // and are drawn a little smaller, so their outer edges stay in view
+const WING_W = 440 * PANEL_PX * WING_K, WING_H = 222 * PANEL_PX * WING_K;
+const BIN_W = 560 * PANEL_PX, BIN_H = 280 * PANEL_PX;
+const wingCentre = (side) => {
+  const inner = BIN_W / 2 + 0.03;
+  return [side * (inner + (WING_W / 2) * Math.cos(WING_YAW)), 0.19, DASH_Z + (WING_W / 2) * Math.sin(WING_YAW)];
+};
+export const PANELS = {
+  binnacle: panelPose([0, 0.17, -4.93], BIN_W, BIN_H, eulerQ(DASH_TILT, 0)),
+  left: { ...panelPose(wingCentre(-1), WING_W, WING_H, eulerQ(WING_TILT, WING_YAW)), k: WING_K },
+  right: { ...panelPose(wingCentre(1), WING_W, WING_H, eulerQ(WING_TILT, -WING_YAW)), k: WING_K },
+  sideL: panelPose([-0.73, 0.03, -4.36], 430 * PANEL_PX, 0.17, basisQ([0.42, 0.86, 0.3], [0, 0, -1])),
+  sideR: panelPose([0.73, 0.03, -4.36], 430 * PANEL_PX, 0.17, basisQ([-0.42, 0.86, 0.3], [0, 0, -1])),
+  // the overhead switches are drawn 1.6 times larger (k), to stay readable up there
+  overhead: { ...panelPose([0, 1.18, -5.3], 2.1, 0.09, basisQ([0, -0.68, 1.3], [0, 1, 0])), k: 1.6 },
+};
+
 const MAX_LAMPS = 12;
 const MAX_WINDOWS = 8;
 export const ROOMS = { bridge: 0, crew: 1, cargo: 2, engine: 3, any: -1 };
@@ -52,8 +87,8 @@ export const DOORS = [
 
 // Lamps: position, base colour, room. Then the glows: console, reactor, and the lounge's neon sign and drinks box.
 const LAMPS = [
-  { p: [-1.3, 1.62, -5.2], c: 0xffe2b8, k: 0.75, room: ROOMS.bridge },
-  { p: [1.3, 1.62, -5.2], c: 0xffe2b8, k: 0.75, room: ROOMS.bridge },
+  { p: [-1.3, 1.62, -4.5], c: 0xffe2b8, k: 0.75, room: ROOMS.bridge },
+  { p: [1.3, 1.62, -4.5], c: 0xffe2b8, k: 0.75, room: ROOMS.bridge },
   { p: [0, 1.62, -3.0], c: 0xffe2b8, k: 0.8, room: ROOMS.bridge },
   { p: [0, 1.62, -0.9], c: 0xffd9a8, k: 0.9, room: ROOMS.crew },
   { p: [0, 1.62, 1.9], c: 0xffd9a8, k: 0.8, room: ROOMS.crew },
@@ -927,7 +962,8 @@ export class ShipInterior {
       g.translate(x, (top.y + bottom.y) / 2, (top.z + bottom.z) / 2);
       this.add('plain', room, 0x34363a, g);
     };
-    [-2.18, -1.05, 1.05, 2.18].forEach((x) => strut(x, x === -2.18 || x === 2.18 ? 0.3 : 0.12));
+    // Only the two corner posts: the glass ahead is one frameless sweep, as in the old cockpit
+    [-2.18, 2.18].forEach((x) => strut(x, 0.3));
     // Horizontal bars along the glass bottom and top
     this.box('plain', room, 0x34363a, -BRIDGE.x, BRIDGE.x, -0.22, -0.08, -7.08, -6.92);
     this.box('plain', room, 0x34363a, -BRIDGE.x, BRIDGE.x, 1.6, 1.75, -6.2, -6.0);
@@ -940,16 +976,14 @@ export class ShipInterior {
     slope.translate(0, -0.02, -5.85);
     this.add('plain', room, 0x3a3c3f, slope);
     this.box('plain', room, 0xc07a24, -2.0, 2.0, -0.12, -0.06, cz1 - 0.04, cz1 + 0.04);
-    // Three CRTs on the console, angled at the pilot
-    this.screens.nav = this.screen('nav', [0, 0.22, -5.95], 0, 0.78, 0.5, -0.32, room);
-    this.screens.radar = this.screen('radar', [-1.0, 0.2, -5.85], 0.35, 0.64, 0.46, -0.32, room);
-    this.screens.ship = this.screen('ship', [1.0, 0.2, -5.85], -0.35, 0.64, 0.46, -0.32, room);
+    this.buildPilotDash(room);
     // Rows of buttons
     const buttons = new THREE.Group();
     const btnGeo = new THREE.BoxGeometry(0.05, 0.02, 0.05);
     const colors = [0xff4030, 0x40ff80, 0xffb030, 0x40a0ff];
     this.buttonMats = colors.map((c) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.6) }));
-    for (let i = 0; i < 26; i++) {
+    // (the forward console now lies behind the pilot dash: its button rows would only peek over the glareshields)
+    for (let i = 0; i < 0; i++) {
       const b = new THREE.Mesh(btnGeo, this.buttonMats[i % 4]);
       const side = i < 13 ? -1 : 1;
       const k = i % 13;
@@ -1006,14 +1040,67 @@ export class ShipInterior {
       this.box('plain', room, 0xc07a24, Math.min(x0, x1), Math.max(x0, x1), -0.07, -0.03, -6.6, -4.2);
     });
     this.obstacles.push([-BRIDGE.x, -BRIDGE.x + 0.5, -6.6, -4.2], [BRIDGE.x - 0.5, BRIDGE.x, -6.6, -4.2]);
-    this.interact('window:canopy', 0, -5.6, 1.0, 'Durch die Kanzel schauen');
+    this.interact('window:canopy', 1.0, -4.85, 1.1, 'Durch die Kanzel schauen');
     this.interact('window:bridgeL', -1.75, -5.0, 1.0, 'Aus dem Seitenfenster schauen');
     this.interact('window:bridgeR', 1.75, -5.0, 1.0, 'Aus dem Seitenfenster schauen');
 
-    this.lampPanel(-1.3, CEIL_Y - 0.06, -5.2, 0.9, 0.3, room);
-    this.lampPanel(1.3, CEIL_Y - 0.06, -5.2, 0.9, 0.3, room);
+    this.lampPanel(-1.3, CEIL_Y - 0.06, -4.5, 0.9, 0.3, room);
+    this.lampPanel(1.3, CEIL_Y - 0.06, -4.5, 0.9, 0.3, room);
     this.lampPanel(0, CEIL_Y - 0.06, -3.0, 1.2, 0.3, room);
     this.sign('BRÜCKE', 'SOL 4471 · DECK 1', [0, 1.6, BRIDGE.z1 - 0.105], Math.PI, room, 0.9);
+  }
+
+  // The pilot's instrument dash in front of the seat, the consoles beside it and the panel overhead. The live
+  // cockpit panels are laid onto these from cockpit3d.js; the canvas screens here show while you walk around.
+  buildPilotDash(room) {
+    const DARK = 0x2e3033, BODY = 0x3c3f42, VINYL = 0x1f1e1c;
+    const P = PANELS;
+    const eulerOf = (q) => new THREE.Euler().setFromQuaternion(q, 'YXZ');
+    const at = (pose, x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(pose.q).add(pose.pos);
+    // Panel screens with their bezel housings, a little smaller than the live panels laid over them
+    const screenOn = (kind, pose) => {
+      const e = eulerOf(pose.q);
+      return this.screen(kind, pose.pos.toArray(), e.y, pose.w - 0.04, pose.h - 0.035, e.x, room);
+    };
+    this.screens.nav = screenOn('nav', P.binnacle);
+    this.screens.radar = screenOn('radar', P.left);
+    this.screens.ship = screenOn('ship', P.right);
+    // Each panel sits on a thick slab of the casting, reaching back to the forward console
+    [P.binnacle, P.left, P.right].forEach((pose) => {
+      const e = eulerOf(pose.q);
+      this.soft('plain', room, BODY, pose.w + 0.07, pose.h + 0.22, 0.34, 0.025, at(pose, 0, -0.07, -0.2).toArray(), [e.x, e.y, e.z]);
+    });
+    // Glareshields: padded hoods along the top edges, their front lip just above the panels
+    [[P.binnacle, 0], [P.left, WING_YAW], [P.right, -WING_YAW]].forEach(([pose, yaw]) => {
+      const c = at(pose, 0, pose.h / 2 + 0.035, -0.1);
+      this.soft('plain', room, VINYL, pose.w + 0.08, 0.055, 0.26, 0.024, c.toArray(), [0, yaw, 0]);
+    });
+    // The casting between the slabs and under them, open below for the pilot's legs; end caps at the outer edges
+    this.box('plain', room, BODY, -1.06, 1.06, -0.3, 0.12, DASH_Z - 0.45, DASH_Z - 0.12);
+    this.box('plain', room, DARK, -1.06, 1.06, -0.32, -0.29, DASH_Z - 0.47, DASH_Z - 0.08);
+    [-1, 1].forEach((side) => {
+      const xo = side * (Math.abs(P.left.pos.x) + (WING_W / 2) * Math.cos(WING_YAW) + 0.03);
+      this.box('plain', room, BODY, Math.min(xo, xo - side * 0.1), Math.max(xo, xo - side * 0.1), FLOOR_Y, 0.22, DASH_Z - 0.45, DASH_Z + 0.2);
+    });
+    this.obstacles.push([-1.12, 1.12, -5.3, -4.62]);
+
+    // Consoles beside the seat, just outside the armrests: a body and a sloped top that the breaker panels lie on
+    [[-1, P.sideL], [1, P.sideR]].forEach(([side, pose]) => {
+      const x0 = side * 0.44, x1 = side * 1.04;
+      this.box('plain', room, BODY, Math.min(x0, x1), Math.max(x0, x1), FLOOR_Y, -0.06, -4.6, -3.78);
+      this.box('plain', room, 0xc07a24, Math.min(x0, x1), Math.max(x0, x1), -0.09, -0.06, -3.82, -3.78);
+      const e = eulerOf(pose.q);
+      // the sloped top: a block cut to the plate's angle, sunk into the body below
+      this.soft('plain', room, DARK, pose.w + 0.06, pose.h + 0.1, 0.03, 0.012, at(pose, 0, 0, -0.018).toArray(), [e.x, e.y, e.z]);
+      this.soft('plain', room, BODY, pose.w + 0.04, pose.h + 0.24, 0.2, 0.015, at(pose, 0, 0.0, -0.13).toArray(), [e.x, e.y, e.z]);
+    });
+    this.obstacles.push([-1.04, -0.44, -4.6, -3.78], [0.44, 1.04, -4.6, -3.78]);
+
+    // Overhead console hanging from the roof ahead of the seat, the switch panel on its slanted underside
+    const o = P.overhead;
+    this.box('plain', room, BODY, -o.w / 2 - 0.06, o.w / 2 + 0.06, o.pos.y + 0.04, CEIL_Y, o.pos.z - 0.22, o.pos.z + 0.05);
+    const oe = eulerOf(o.q);
+    this.soft('plain', room, DARK, o.w + 0.06, o.h + 0.07, 0.04, 0.012, at(o, 0, 0, -0.025).toArray(), [oe.x, oe.y, oe.z]);
   }
 
   buildCrewDeck() {
@@ -1416,9 +1503,12 @@ export class ShipInterior {
   // ----- every frame ---------------------------------------------------------------------------
 
   // Place the interior with the ship, set its light from where the Sun and the nearest planet are
+  // state.place: where the ship stands in the scene being drawn, if not at its point in space (atmospheric flight
+  // films the ship in a local scene); the light still comes from where the ship really is
   update(dt, ship, solarSystem, eyeLocal, state) {
-    this.group.position.copy(ship.position);
-    this.group.quaternion.copy(ship.quaternion);
+    const place = state.place || ship;
+    this.group.position.copy(place.position);
+    this.group.quaternion.copy(place.quaternion);
     this.group.updateMatrixWorld(true);
     const inv = _q.copy(ship.quaternion).invert();
     const S = this.shared;

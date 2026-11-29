@@ -3860,3 +3860,88 @@ body.on-foot .comm-bezel.idle { display: none; }
 .journal-dist { display: block; margin-top: 3px; font-size: 0.85em; color: var(--phosphor-dim); }
 .journal-go { white-space: nowrap; }
 .journal-note { color: var(--phosphor-dim); margin: 0 0 6px; }
+
+/* ==========================================================================
+   3D cockpit (cockpit3d.js): the bridge is drawn around the pilot, the panels
+   hang in it as CSS3D planes; the flat frame and console casting step aside
+   ========================================================================== */
+
+body.cockpit-3d .canopy-glass,
+body.cockpit-3d .canopy-pillar,
+body.cockpit-3d .canopy-rail,
+body.cockpit-3d .console-shell,
+body.cockpit-3d .console-light,
+body.cockpit-3d .glareshield,
+body.cockpit-3d .cockpit-skirt {
+  display: none;
+}
+
+body.cockpit-3d .cockpit-dashboard {
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  height: auto;
+  display: block;
+  padding: 0;
+  pointer-events: none;
+}
+
+.cockpit3d-view {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+/* CSS3D places each panel by its centre: no layout offsets of its own */
+body.cockpit-3d .c3d {
+  left: 0;
+  top: 0;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  transform-origin: 50% 50%;   /* the flat cockpit pivots some panels on a corner */
+}
+
+body.cockpit-3d .dash-side {
+  width: 440px;
+  border-radius: 10px;
+}
+
+/* In the flat cockpit the binnacle sat on the console casting; here it brings its own housing */
+body.cockpit-3d .binnacle {
+  width: 560px;
+  padding-bottom: 6px;
+  border-radius: 10px;
+  background:
+    var(--grain),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0, transparent 30px),
+    linear-gradient(180deg, #3a3730 0%, #2f2c26 55%, #282620 100%);
+  box-shadow:
+    inset 0 0 0 999px rgba(0, 0, 0, calc(var(--shade) * 0.55)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1px #0d0c0a;
+}
+
+/* The glareshield's shadow on the top of each panel */
+body.cockpit-3d .dash-panel::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 46px;
+  border-radius: 10px 10px 0 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.18) 45%, transparent);
+  pointer-events: none;
+  z-index: 6;
+}
+
+body.cockpit-3d .hud-top-bar {
+  border-top: 1px solid #15130f;
+  border-radius: 6px;
+}
+body.cockpit-3d .overhead-flank { border-top: 1px solid #15130f; }
+body.cockpit-3d .overhead-flank.left { border-radius: 6px 0 0 6px; }
+body.cockpit-3d .overhead-flank.right { border-radius: 0 6px 6px 0; }

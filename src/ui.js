@@ -333,6 +333,9 @@ export class UI {
       detailHint.hidden = detail.value === detailAtStart;
       this.game.applySettings();
     });
+    const cockpitSel = document.getElementById('set-cockpit');
+    cockpitSel.value = s.cockpit3d === false ? 'flat' : '3d';
+    cockpitSel.addEventListener('change', () => { s.cockpit3d = cockpitSel.value === '3d'; this.game.applySettings(); });
     this.pauseScreen.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pact]');
       if (!b) return;
@@ -547,7 +550,8 @@ export class UI {
     const surface = this.game.surface && this.game.surface.active ? this.game.surface : null;
     this.hud.classList.toggle('view-external', external);
     if (!external) {
-      this.swingCockpit(ship, camera);
+      // The 3D cockpit (cockpit3d.js) is a room the camera looks around in: only the flat frame slides
+      if (!document.body.classList.contains('cockpit-3d')) this.swingCockpit(ship, camera);
       this.lightCockpit(ship, solarSystem);
       this.updatePanelHardware(ship);
     } else if (this.commVdu.style.transform) {

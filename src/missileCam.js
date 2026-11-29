@@ -48,7 +48,10 @@ export class MissileCam {
     this.active = true;
     if (!this.visible()) return;
 
-    const rect = this.container.getBoundingClientRect();
+    // In the 3D cockpit the VDU hangs at an angle: use the upright rectangle inside it
+    const c3d = this.game.cockpit3d;
+    const rect = c3d && c3d.attached ? c3d.screenRect(this.container) : this.container.getBoundingClientRect();
+    if (!rect) return;
     if (rect.width < 20 || rect.height < 20 || rect.right < 0 || rect.left > window.innerWidth) return;
 
     // Just behind and above the warhead, looking down its flight path

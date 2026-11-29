@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { controls } from './controls';
+import { Cockpit3D } from './cockpit3d';
 import { spaceAudio } from './audio';
 import { sfx } from './sfx';
 import { music } from './music';
@@ -133,6 +134,7 @@ class Game {
     this.placeShipAtHome();
 
     this.ui = new UI(this);
+    this.cockpit3d = new Cockpit3D(this);
     this.journal = new Journal(this);
     this.setupControlBinds();
 
@@ -936,7 +938,8 @@ class Game {
         else this.ship.updateCamera(this.camera, delta);
       }
       if (!this.warpState) {
-        const wantFov = this.onFoot.active ? 72 : 65 + (this.ship.boosting ? 7 : 0);
+        // The afterburner only makes the ship faster: the view does not widen with it
+        const wantFov = this.onFoot.active ? 72 : 65;
         if (Math.abs(this.camera.fov - wantFov) > 0.05) {
           this.camera.fov += (wantFov - this.camera.fov) * Math.min(1, delta * 4);
           this.camera.updateProjectionMatrix();
@@ -1005,6 +1008,7 @@ class Game {
     }
     if (!this.surface.active && this.ship) this.envProbe.update(frameTime, this.simRunning ? this.ship.position : this.camera.position);
     this.eyes.update(delta);
+    if (this.cockpit3d) this.cockpit3d.update(frameTime);
     this.glare.update(this);
     // Inside a station the painted interior covers the screen: no need to render space behind it
     if (!(this.ship.isDocked && this.ui.stationUI.isOpen)) this.composer.render(delta);

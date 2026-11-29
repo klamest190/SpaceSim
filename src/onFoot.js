@@ -22,7 +22,7 @@ const STEP_LENGTH = 0.78;
 const DAMPER_LEAK = 0.0035;  // share of the ship's acceleration (world units = 10 m) that reaches the crew
 const MAX_FELT = 2.6;        // m/s², what the dampers never let past
 const LOOK_SENS = 0.0021;
-const STAND_SPOT = new THREE.Vector3(0.82, FLOOR_Y, -4.0);
+const STAND_SPOT = new THREE.Vector3(1.42, FLOOR_Y, -3.72);  // beside the seat, clear of its side console
 // The lounge sofa: where the eye rests, facing the glass floor; where you stand when you get up
 const SOFA_EYE = new THREE.Vector3(1.6, FLOOR_Y + 1.1, 1.97);
 const SOFA_YAW = Math.PI / 2;
@@ -309,18 +309,25 @@ export class OnFoot {
     this.updateAlert(dt);
     this.placeCamera(dt);
     const it = this.interior;
-    it.update(dt, ship, g.solarSystem, this.eye, {
-      alert: !!this.alertKind && this.alertKind !== 'heat',
+    it.update(dt, ship, g.solarSystem, this.eye, this.interiorState(!!this.alertKind && this.alertKind !== 'heat'));
+    it.updateScreens(dt, this.screenInfo());
+    this.updateHud(dt);
+    if (this.coffee > 0) this.coffee -= dt;
+    if (this.drinks > 0) this.drinks -= dt;
+  }
+
+  // What the interior needs each frame to light itself, out of the seat or (3D cockpit) in it
+  interiorState(alert) {
+    const g = this.game;
+    const ship = g.ship;
+    return {
+      alert,
       shake: ship.shake,
       heat: g.heat.heat,
       throttle: ship.autopilotActive && !ship.isHolding() ? 0.95 : Math.min(1, Math.abs(ship.throttle) + (ship.boosting ? 0.4 : 0)),
       coffee: this.coffee,
       onDoor: () => { if (this.phase === 'walking') sfx.door(); },
-    });
-    it.updateScreens(dt, this.screenInfo());
-    this.updateHud(dt);
-    if (this.coffee > 0) this.coffee -= dt;
-    if (this.drinks > 0) this.drinks -= dt;
+    };
   }
 
   // The ship's own acceleration (not gravity: the whole ship falls with you), mostly swallowed by the dampers
