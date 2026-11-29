@@ -1114,6 +1114,11 @@ export class Spaceship {
   }
 
   placeCamera(camera, delta) {
+    this.placeCameraFor(camera, delta);
+    this.lastCameraMode = this.cameraMode;
+  }
+
+  placeCameraFor(camera, delta) {
     if (this.cameraMode === 'cockpit') {
       const cockpitOffset = new THREE.Vector3(0, 0.05, -0.4);
       cockpitOffset.applyQuaternion(this.quaternion);
@@ -1147,9 +1152,15 @@ export class Spaceship {
       const cameraOffset = new THREE.Vector3(0, 1.2 * (this.cameraDistance / 6.0), this.cameraDistance);
       cameraOffset.applyQuaternion(this.quaternion);
       
-      const targetCamPos = this.position.clone().add(cameraOffset);
-      // Frame-rate independent follow; a plain delta * k factor overshoots on a frame hitch
-      camera.position.lerp(targetCamPos, 1 - Math.exp(-8.5 * delta));
+      // The follow is smoothed relative to the ship, not in space: turns still swing the view round softly, but
+      // speed (the afterburner, a jump) never makes the camera fall back behind the ship
+      if (!this.chaseOffset || this.lastCameraMode !== 'chase') {
+        this.chaseOffset = camera.position.clone().sub(this.position);
+        if (this.chaseOffset.lengthSq() > cameraOffset.lengthSq() * 16) this.chaseOffset.copy(cameraOffset);
+      }
+      // Frame-rate independent; a plain delta * k factor overshoots on a frame hitch
+      this.chaseOffset.lerp(cameraOffset, 1 - Math.exp(-8.5 * delta));
+      camera.position.copy(this.position).add(this.chaseOffset);
       
       const targetForward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.quaternion);
       const lookTarget = this.position.clone().add(targetForward.multiplyScalar(10));

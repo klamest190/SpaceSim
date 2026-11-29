@@ -704,8 +704,7 @@ class Game {
       this.ship.mesh.quaternion.copy(this.ship.quaternion);
       this.ship.throttle = 1.0;
       const t = Math.min(1.0, this.warpTimer / this.warpChargeTime);
-      this.camera.fov = 65 + t * 40;
-      this.camera.updateProjectionMatrix();
+      // The jump only moves the ship: the field of view stays put (no tunnel pulling the view back)
       flashDiv.style.opacity = (t * 0.4).toString();
       // Getting shot at disturbs the charge: a hostile closing in aborts it
       if (this.encounters.massLocked()) {
@@ -730,8 +729,6 @@ class Game {
       this.ship.velocity.copy(dir).multiplyScalar(blocked ? 0 : speed);
       this.ship.throttle = 1.0;
       const t = Math.min(1.0, this.warpTimer / 0.5);
-      this.camera.fov = 105 + t * 20;
-      this.camera.updateProjectionMatrix();
       flashDiv.style.opacity = (0.4 + t * 0.6).toString();
 
       if (this.warpTimer >= 0.5) {
@@ -806,8 +803,6 @@ class Game {
         this.ship.velocity.copy(dir).multiplyScalar(this.warpExitSpeed * (1.0 - t));
       }
 
-      this.camera.fov = 125 - t * 60;
-      this.camera.updateProjectionMatrix();
       flashDiv.style.opacity = (1.0 - t).toString();
 
       if (this.warpTimer >= WARP_BRAKE_TIME) {
