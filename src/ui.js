@@ -14,7 +14,7 @@ import { DIFFICULTIES, DIFFICULTY_KEYS, difficultyOf } from './difficulty';
 
 const PROMPT_KEYS = {
   travel: ['[X] Hinfliegen', '[T] Nächstes Ziel'],
-  hold: ['[W] Heranfliegen', '[S] Zurück', '[X] Loslassen'],
+  hold: ['[G] Lotse dockt an', '[X] Selbst andocken', '[S] Zurück'],
   besideStation: ['[X] Andockposition', '[T] Nächstes Ziel'],
   combat: ['[R] Nächster Feind', '[Rechtsklick] Rakete', '[K] Täuschkörper', '[Z] Funk'],
   ship: ['[Z] Anfunken', '[X] Hinfliegen', '[T] Nächstes Ziel'],
@@ -981,10 +981,13 @@ export class UI {
       if (st.hidden) return;
       if (ship.position.distanceTo(st.mesh.position) < stationDockRange(st)) closestStation = st;
     });
+    // Waiting in the corridor the pilot can be called from the holding point too
+    if (!closestStation && ship.stationHold && ship.targetObject && ship.targetObject.kind === 'station') closestStation = ship.targetObject;
     if (closestStation && !ship.isDocked && !ship.isWarping) {
       this.dockPrompt.classList.remove('hidden');
       const refusal = this.game.dockRefusal(closestStation);
-      const text = `[G] ANDOCKEN: ${displayName(closestStation.name).toUpperCase()}${refusal ? ' · VERWEIGERT' : ''}`;
+      const fee = this.game.pilotFee();
+      const text = `[G] LOTSE: ${displayName(closestStation.name).toUpperCase()}${fee ? ` · ${fee} Cr` : ''}${refusal ? ' · VERWEIGERT' : ''}`;
       if (this.dockPrompt.dataset.text !== text) {
         this.dockPrompt.dataset.text = text;
         this.dockPrompt.innerHTML = `<span>${text}</span>`;

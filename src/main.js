@@ -35,6 +35,7 @@ import { SolarStorm } from './solarStorm';
 import { Thermal } from './heat';
 import { Aero } from './aero';
 import { Trajectory } from './trajectory';
+import { Docking, corridorVelocity } from './docking';
 import { RingField } from './ringField';
 import { PhotoMode } from './photo';
 import { OnFoot } from './onFoot';
@@ -113,6 +114,7 @@ class Game {
     this.heat = new Thermal(this);
     this.aero = new Aero(this);
     this.trajectory = new Trajectory(this);
+    this.docking = new Docking(this);
     this.ringField = new RingField(this, this.solarSystem.rockShapes, this.solarSystem.rockMaterials);
     this.photo = new PhotoMode(this);
     this.onFoot = new OnFoot(this);
@@ -463,14 +465,35 @@ class Game {
     return null;
   }
 
-  dockShip() {
-    const st = this.dockableStation;
+  // What the station's pilot charges to bring the ship in (G); docking by hand through the collar is free
+  pilotFee() {
+    if (this.ui.tutorial.active) return 0;
+    return difficultyOf(this).pilotFee ?? 40;
+  }
+
+  // G: the station's pilot docks the ship, for a fee. opts.manual: the clamps took a ship flown in by hand.
+  dockShip(opts = {}) {
+    const st = opts.station || this.dockableStation;
     if (!st) return;
+    const speaker = `Flugleitung ${displayName(st.name)}`;
+    const faction = st.def.faction === 'pirate' ? 'pirate' : 'control';
     const refusal = this.dockRefusal(st);
     if (refusal) {
       sfx.denied();
-      this.comm.say(refusal, { speaker: `Flugleitung ${displayName(st.name)}`, faction: st.def.faction === 'pirate' ? 'pirate' : 'control', urgent: true, duration: 6000 });
+      this.comm.say(refusal, { speaker, faction, urgent: true, duration: 6000 });
       return;
+    }
+    if (!opts.manual) {
+      const fee = this.pilotFee();
+      if (fee > 0 && this.ship.credits < fee) {
+        sfx.denied();
+        this.comm.say(`Der Lotsendienst kostet ${fee} Cr. Flieg selbst rein: durch den Korridor, langsam durch den Kragen.`, { speaker, faction, duration: 6000 });
+        return;
+      }
+      if (fee > 0) {
+        this.ship.credits -= fee;
+        this.hud.toast(`Lotsendienst: −${fee} Cr`, 'info');
+      }
     }
     this.ship.isDocked = true;
     this.ship.dockedAt = st;
@@ -494,12 +517,11 @@ class Game {
     this.ship.dockedAt = null;
     this.ui.closeSpaceport();
     if (st) {
-      // Out through the bay doors, drifting clear, still moving with the station along its orbit
+      // Out along the docking corridor, drifting gently clear, still turning with the station along its orbit
       const out = this.ship.stationOutward(st, this.solarSystem);
       this.ship.position.copy(st.mesh.position).addScaledVector(out, stationHoldStandoff(st) + 4);
       this.orientShip(this.ship.position.clone().add(out));
-      const planet = this.solarSystem.planets[st.planetIndex];
-      this.ship.velocity.copy(st.velocity || planet.velocity || ZERO).addScaledVector(out, 8);
+      corridorVelocity(st, this.solarSystem, this.ship.position, this.ship.velocity).addScaledVector(out, 3);
       this.ship.throttle = 0;
       this.ship.targetObject = null;
     }
@@ -534,7 +556,7 @@ class Game {
   // Aiming at an object makes it the target, but only when the pilot turns the nose to it
   updateAimedTarget() {
     const ship = this.ship;
-    if (ship.isDocked || ship.isWarping || ship.isDestroyed || (ship.autopilotActive && !ship.isInParkingOrbit()) || this.ui.navMap.isOpen) return;
+    if (ship.isDocked || ship.isWarping || ship.isDestroyed || (ship.autopilotActive && !ship.isInParkingOrbit()) || this.ui.navMap.isOpen || ship.dockingMode) return; // on approach the station stays the target
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.quaternion);
     if (!this.aimReference) this.aimReference = forward.clone();
     if (forward.angleTo(this.aimReference) < AIM_TURN) return;
@@ -826,7 +848,7 @@ class Game {
         }
         if (target.kind === 'station') {
           this.ship.autopilotActive = true;
-          if (!this.ui.tutorial.active) this.ui.tutorial.say('Du hältst vor der Station. W gleitet heran, G dockt an. Mit X, S oder der Maus fliegst du wieder weg.', 8000);
+          if (!this.ui.tutorial.active) this.ui.tutorial.say(`Du wartest im Andockkorridor. G: Der Lotse dockt dich an (${this.pilotFee() || 'gratis'}${this.pilotFee() ? ' Cr' : ''}). Selbst andocken ist gratis: X, dann langsam durch den Kragen am Ende der Leitlichter.`, 9000);
         }
         if (isPlanet) {
           if (target.velocity) this.ship.velocity.copy(target.velocity);
@@ -962,6 +984,7 @@ class Game {
         this.ringField.update(delta, this.solarSystem.time);
       }
       this.trajectory.update(delta);
+      this.docking.update(delta);
       this.heat.update(delta);
       this.updateFlightInfo();
       this.missions.update(delta);

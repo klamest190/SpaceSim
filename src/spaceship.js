@@ -7,6 +7,7 @@ import { ShipModel, GUN_MUZZLES } from './shipModel';
 import { interceptPoint, BOLT_COLORS } from './combat';
 import { emptyCargo, STARTING_DEBT, SUBSYSTEMS } from './world';
 import { sfx } from './sfx';
+import { approachStation, corridorVelocity, DOCK_SPEED } from './docking';
 
 const STANDOFF_GLIDE_SPEED = 2.5; // units/s the pilot closes or opens the gap to a held station with W / S
 const DEPARTURE_SPEED = 10.0;  // units/s outward push when the autopilot lets go of a station
@@ -35,12 +36,14 @@ const ROLL_RATE = 1.8;     // radians per second
 const ROLL_ACCEL = 7;      // radians per second², what the roll jets can do
 const LIMITER_MARGIN = 1.05; // with the stabilizer off the speed limiter only brakes above this share of the limit
 const RCS_PUFF_EVERY = 0.07; // seconds between puffs of one thruster group
+const DOCK_THRUST = 0.2;       // precision mode with the stabilizer off: the engines on a fine setting
 
 const _f = new THREE.Vector3();
 const _r = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _e = new THREE.Vector3();
 const _w = new THREE.Vector3();
+const _q = new THREE.Quaternion();
 
 // Stations differ in size, so the distances around them follow: waiting point, docking range, closest approach
 export const stationHoldStandoff = (st) => st.size + 24;
@@ -206,6 +209,9 @@ export class Spaceship {
     this.rcsTimers = { x: 0, y: 0, z: 0, rot: 0 };
     this.rcsSoundTimer = 0;
     this.limiterActive = false;
+    // Near a station: the one the stabilizer flies relative to, and precision mode (set by docking.js)
+    this.frameStation = null;
+    this.dockingMode = false;
 
     // Apply stats from current upgrades
     this.applyUpgrades();
@@ -361,7 +367,8 @@ export class Spaceship {
 
   // Top speed with a damaged engine and any afterburner
   speedLimit() {
-    return this.maxSpeed * (0.45 + 0.55 * this.systems.engine) * (this.speedScale || 1);
+    const limit = this.maxSpeed * (0.45 + 0.55 * this.systems.engine) * (this.speedScale || 1);
+    return this.dockingMode ? Math.min(limit, DOCK_SPEED) : limit;
   }
 
   // A hit, from whoever. Shields first, on the side that was struck; what gets through hits the hull and maybe a subsystem.
@@ -533,7 +540,8 @@ export class Spaceship {
     this.weaponEnergy = Math.min(100, this.weaponEnergy + delta * 22 * (0.4 + 0.6 * this.systems.weapons));
 
     // Cannot shoot if docked, warping, or destroyed
-    if (controls.keys.shoot && this.fireCooldown <= 0 && this.weaponEnergy >= this.laserEnergyCost && !this.autopilotActive && !this.isDocked && !this.isWarping && !this.isDestroyed) {
+    // In precision mode near a station Space works the up thrusters: the guns stay safed
+    if (controls.keys.shoot && !this.dockingMode && this.fireCooldown <= 0 && this.weaponEnergy >= this.laserEnergyCost && !this.autopilotActive && !this.isDocked && !this.isWarping && !this.isDestroyed) {
       if (this.inAtmosphere) this.weaponsSafed();
       else if (this.game.heat.overheated) this.weaponsHot();
       else this.fireLasers();
@@ -597,7 +605,7 @@ export class Spaceship {
   }
 
   updateBoost(delta) {
-    const wants = controls.keys.boost && !this.autopilotActive && !this.isWarping && this.boost > 1 && !this.game.heat.overheated;
+    const wants = controls.keys.boost && !this.dockingMode && !this.autopilotActive && !this.isWarping && this.boost > 1 && !this.game.heat.overheated;
     this.boosting = wants && (this.boost > 12 || this.boosting);
     if (this.boosting) this.boost = Math.max(0, this.boost - BOOST_DRAIN * delta);
     else this.boost = Math.min(100, this.boost + BOOST_RECHARGE * delta);
@@ -712,10 +720,15 @@ export class Spaceship {
       return;
     }
     const wasStationApproach = this.autopilotActive && this.isStationApproach();
+    const wasStationHold = this.autopilotActive && !!this.stationHold;
     const wasPlanetHold = this.autopilotActive && !!this.planetHold;
     this.autopilotActive = !this.autopilotActive;
     this.clearHold();
-    if (wasStationApproach) this.departFromStation();
+    // Let go at the waiting point: the ship stays there in the corridor, at rest relative to it, to dock by hand
+    if (wasStationHold) {
+      corridorVelocity(this.targetObject, this.solarSystem, this.position, this.velocity);
+      this.throttle = 0;
+    } else if (wasStationApproach) this.departFromStation();
     // Leaving a parking orbit: the ship keeps its orbital speed. With the stabilizer off it stays in orbit;
     // with it on the thrusters bring it to rest relative to the planet.
     if (wasPlanetHold) this.throttle = 0;
@@ -763,7 +776,15 @@ export class Spaceship {
   // The planet whose gravity field we are in; the stabilizer holds speed relative to it, not to the Sun
   updateReferenceFrame(solarSystem) {
     this.frameVelocity.set(0, 0, 0);
+    this.frameStation = null;
     if (!solarSystem) return;
+    // Close to a station the stabilizer flies relative to it, turning with its orbit like the docking corridor
+    const station = approachStation(this, solarSystem);
+    if (station) {
+      this.frameStation = station;
+      corridorVelocity(station, solarSystem, this.position, this.frameVelocity);
+      return;
+    }
     let best = Infinity;
     solarSystem.planets.forEach(p => {
       const dist = this.position.distanceTo(p.group.position);
@@ -1058,6 +1079,18 @@ export class Spaceship {
     this.quaternion.premultiply(qPitch).premultiply(qYaw).premultiply(qRoll);
     this.mesh.quaternion.copy(this.quaternion);
 
+    // Near a station the stabilizer holds attitude in the station's turning frame, as real ships do on approach:
+    // the nose stays on the docking collar instead of drifting off it as the station swings round its planet
+    const frameSt = this.frameStation;
+    if (this.flightAssist && !this.autopilotActive && frameSt && frameSt.omega && delta > 0) {
+      const w = frameSt.omega.length();
+      if (w > 1e-6) {
+        _q.setFromAxisAngle(_w.copy(frameSt.omega).divideScalar(w), w * delta);
+        this.quaternion.premultiply(_q);
+        this.mesh.quaternion.copy(this.quaternion);
+      }
+    }
+
     this.thrustUse.set(0, 0, 0);
     this.limiterActive = false;
     if (!this.autopilotActive) this.fireThrusters(delta);
@@ -1093,12 +1126,14 @@ export class Spaceship {
     const power = this.thrusterPower();
     const limit = this.speedLimit();
     const strafe = (controls.keys.strafeRight ? 1 : 0) - (controls.keys.strafeLeft ? 1 : 0);
+    // Precision mode: Space up, Shift down
+    const lift = this.dockingMode ? (controls.keys.shoot ? 1 : 0) - (controls.keys.boost ? 1 : 0) : 0;
     const use = this.thrustUse;
 
     if (this.flightAssist) {
       const targetSpeed = this.boosting ? limit * BOOST_SPEED : this.throttle * limit;
       // Wanted velocity relative to the local planet, plus the fading push of a station departure
-      const want = _e.copy(fwd).multiplyScalar(targetSpeed).addScaledVector(right, strafe * limit * 0.4);
+      const want = _e.copy(fwd).multiplyScalar(targetSpeed).addScaledVector(right, strafe * limit * 0.4).addScaledVector(up, lift * limit * 0.4);
       if (this.departureTime > 0) want.addScaledVector(this.departureVelocity, this.departureTime / DEPARTURE_TIME);
       want.add(this.frameVelocity).sub(this.velocity);
       // Per axis no more than that axis' thrusters give in this frame; a small error is closed exactly
@@ -1112,7 +1147,16 @@ export class Spaceship {
       return;
     }
 
-    // Stabilizer off: raw thrust
+    // Stabilizer off: raw thrust, on a fine setting in precision mode
+    if (this.dockingMode) {
+      power.main *= DOCK_THRUST;
+      power.retro *= DOCK_THRUST;
+      power.rcs *= DOCK_THRUST;
+    }
+    if (lift !== 0) {
+      this.velocity.addScaledVector(up, lift * power.rcs * delta);
+      use.y = lift;
+    }
     const push = this.boosting ? 1 : this.throttle;
     if (push > 0.01) {
       this.velocity.addScaledVector(fwd, power.main * push * delta);

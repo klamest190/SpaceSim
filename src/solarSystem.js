@@ -508,6 +508,8 @@ void main() {
 const _off = new THREE.Vector3();
 const STATION_SIN_I = Math.sin(THREE.MathUtils.degToRad(10));
 const STATION_COS_I = Math.cos(THREE.MathUtils.degToRad(10));
+// Normal of the stations' orbit plane: turning (1, 0, 0) about it by the orbit angle gives the station's direction
+const STATION_NORMAL = new THREE.Vector3(0, STATION_COS_I, -STATION_SIN_I);
 const _vel = new THREE.Vector3();
 const _tint = new THREE.Color();
 
@@ -864,6 +866,11 @@ export class SolarSystem {
         // asks for at that height (v = sqrt(GM / r)), so a ship matching it falls along beside the station
         orbitVelocity: def.planetIndex === 0 ? 0 : Math.sqrt((parent.data.gravity * parent.radius * parent.radius) / orbitRadius),
         velocity: new THREE.Vector3(),
+        // Angular velocity of the orbit (the docking corridor turns with it); stations other than the pirates'
+        // outposts keep one face to their planet, so their docking arm always points away from it
+        omega: def.planetIndex === 0 ? null : new THREE.Vector3(),
+        tidal: def.planetIndex !== 0 && !def.outpost,
+        baseQuat: visual.group.quaternion.clone(),
         hidden: !!def.hidden,
       };
       visual.group.visible = !def.hidden;
@@ -1282,6 +1289,9 @@ export class SolarSystem {
         st.velocity.set(-Math.sin(st.orbitAngle), -STATION_SIN_I * Math.cos(st.orbitAngle), -STATION_COS_I * Math.cos(st.orbitAngle))
           .multiplyScalar(st.orbitVelocity).add(parentPlanet.velocity);
       }
+      if (st.omega) st.omega.copy(STATION_NORMAL).multiplyScalar(st.orbitVelocity / r);
+      // Turned with the orbit: what faced away from the planet at angle 0 keeps facing away
+      if (st.tidal) st.mesh.quaternion.setFromAxisAngle(STATION_NORMAL, st.orbitAngle).multiply(st.baseQuat);
       if (delta > 0) st.visual.animate(delta);
     });
     if (shipPos) this.stationLights.update(this.stations, shipPos);

@@ -4075,3 +4075,135 @@ body.cockpit-3d .overhead-flank.right { border-radius: 0 6px 6px 0; }
   content: '· ';
   color: var(--amber);
 }
+
+/* ---- Docking display: a small CRT readout left of the sight while flying the corridor (docking.js) ---- */
+.dock-display {
+  position: absolute;
+  top: calc(40% - 92px);
+  right: calc(50% + 118px);
+  width: 300px;
+  padding: 7px 10px 8px;
+  font-family: var(--font-screen);
+  color: var(--phosphor);
+  background: rgba(4, 14, 8, 0.62);
+  border: 1px solid rgba(92, 255, 122, 0.35);
+  box-shadow: 0 0 10px rgba(92, 255, 122, 0.12), inset 0 0 18px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 0 4px rgba(92, 255, 122, 0.55);
+  pointer-events: none;
+  z-index: 14;
+}
+
+.dock-title {
+  font-size: 1.15rem;
+  letter-spacing: 0.08em;
+  color: var(--amber);
+  text-shadow: 0 0 4px rgba(255, 176, 0, 0.5);
+  margin-bottom: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-grid {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+/* The axis seen from the ship: cross = the ship, dot = the collar's centre line */
+.dock-ils {
+  position: relative;
+  flex: 0 0 84px;
+  height: 84px;
+  border: 1px solid rgba(92, 255, 122, 0.4);
+}
+
+.dock-ils-h, .dock-ils-v {
+  position: absolute;
+  background: rgba(92, 255, 122, 0.4);
+}
+
+.dock-ils-h { left: 0; right: 0; top: 41px; height: 1px; }
+.dock-ils-v { top: 0; bottom: 0; left: 41px; width: 1px; }
+
+/* The capture radius around the cross */
+.dock-ils-ring {
+  position: absolute;
+  left: 30px;
+  top: 30px;
+  width: 22px;
+  height: 22px;
+  border: 1px dashed rgba(92, 255, 122, 0.55);
+  border-radius: 50%;
+}
+
+.dock-ils-dot {
+  position: absolute;
+  left: 37px;
+  top: 37px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--phosphor);
+  box-shadow: 0 0 6px var(--phosphor);
+}
+
+.dock-ils-dot.warn { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+
+.dock-nums { flex: 1; font-size: 1.12rem; line-height: 1.05; }
+
+.dock-row {
+  display: flex;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+
+.dock-row span { color: var(--phosphor-dim); }
+.dock-row b { font-weight: 400; }
+.dock-row b.warn { color: var(--amber); }
+.dock-row b.bad { color: var(--alarm); }
+
+.dock-status {
+  margin-top: 6px;
+  font-size: 1.08rem;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-status.warn { color: var(--amber); }
+.dock-status.bad { color: var(--alarm); animation: lampBlink 1s steps(1) infinite; }
+
+.dock-keys {
+  margin-top: 3px;
+  font-size: 0.98rem;
+  color: var(--phosphor-dim);
+  line-height: 1.15;
+  white-space: pre-line;
+}
+
+/* A bracket on the docking collar out in space */
+.dock-gate-marker {
+  position: absolute;
+  left: -16px;
+  top: -16px;
+  width: 32px;
+  height: 32px;
+  pointer-events: none;
+  z-index: 13;
+  --gc: var(--phosphor);
+  background:
+    linear-gradient(var(--gc), var(--gc)) left top / 9px 1.5px no-repeat,
+    linear-gradient(var(--gc), var(--gc)) left top / 1.5px 9px no-repeat,
+    linear-gradient(var(--gc), var(--gc)) right top / 9px 1.5px no-repeat,
+    linear-gradient(var(--gc), var(--gc)) right top / 1.5px 9px no-repeat,
+    linear-gradient(var(--gc), var(--gc)) left bottom / 9px 1.5px no-repeat,
+    linear-gradient(var(--gc), var(--gc)) left bottom / 1.5px 9px no-repeat,
+    linear-gradient(var(--gc), var(--gc)) right bottom / 9px 1.5px no-repeat,
+    linear-gradient(var(--gc), var(--gc)) right bottom / 1.5px 9px no-repeat;
+  filter: drop-shadow(0 0 3px var(--gc));
+}
+
+.dock-gate-marker[data-state='fast'], .dock-gate-marker[data-state='tilt'], .dock-gate-marker[data-state='outside'] { --gc: var(--amber); }
+.dock-gate-marker[data-state='denied'], .dock-gate-marker[data-state='hostile'] { --gc: var(--alarm); }

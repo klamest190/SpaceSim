@@ -15,7 +15,7 @@ const STEPS = [
     done: (ship, ctx) => (ship.autopilotActive && ship.targetObject?.kind === 'station') || !!ctx.dockable
   },
   {
-    text: 'Du hältst vor der Station. Halte W, um heranzugleiten. Sobald die Andock-Anzeige erscheint, drücke G. Wegfliegen geht mit X, S oder der Maus.',
+    text: 'Du wartest im Andockkorridor vor der Station. Drücke G, dann dockt dich der Lotse an (im Training gratis). Später sparst du die Gebühr: X, dann selbst langsam durch den Kragen am Ende der Leitlichter.',
     done: ship => ship.isDocked
   }
 ];
