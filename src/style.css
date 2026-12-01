@@ -4207,3 +4207,53 @@ body.cockpit-3d .overhead-flank.right { border-radius: 0 6px 6px 0; }
 
 .dock-gate-marker[data-state='fast'], .dock-gate-marker[data-state='tilt'], .dock-gate-marker[data-state='outside'] { --gc: var(--amber); }
 .dock-gate-marker[data-state='denied'], .dock-gate-marker[data-state='hostile'] { --gc: var(--alarm); }
+
+/* ---- Power distribution on the ship VDU: three groups of four pips (shipSystems.js) ---- */
+.power-pips {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+
+.pip-group {
+  display: flex;
+  gap: 1.5px;
+  align-items: center;
+}
+
+.pip-group em {
+  font-style: normal;
+  color: var(--phosphor-dim);
+  margin-right: 2px;
+}
+
+.pip-group i {
+  width: 5px;
+  height: 10px;
+  background: #0a140c;
+  box-shadow: inset 0 0 0 1px var(--phosphor-faint, rgba(92, 255, 122, 0.25));
+}
+
+.pip-group i.on {
+  background: var(--phosphor);
+  box-shadow: 0 0 4px var(--phosphor);
+}
+
+.pip-group[data-k='s'] i.on { background: #70c8ff; box-shadow: 0 0 4px #70c8ff; }
+.pip-group[data-k='w'] i.on { background: var(--amber); box-shadow: 0 0 4px var(--amber); }
+
+/* Holed rooms on the ship plan */
+.plan-breach {
+  fill: transparent;
+  stroke: none;
+}
+
+.plan-breach.open {
+  fill: rgba(255, 59, 47, 0.75);
+  filter: drop-shadow(0 0 3px var(--alarm));
+  animation: lampBlink 0.8s steps(1) infinite;
+}
+
+.plan-breach.patched {
+  fill: rgba(255, 176, 0, 0.35);
+}

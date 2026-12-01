@@ -941,7 +941,8 @@ export class UI {
     set('schwere', ship.gravityFieldActive ? 'warn' : ship.atmosphereContact > 0 ? 'alarm' : '');
     set('hoehe', ship.atmosphereContact > 0 ? 'alarm' : '');
     set('schild', shieldPct < 0.3 ? 'alarm' : shieldPct < 0.6 ? 'warn' : '');
-    set('huelle', hullPct < 0.35 ? 'alarm' : hullPct < 0.75 ? 'warn' : '');
+    const breach = this.game.shipSystems && this.game.shipSystems.openBreaches().length > 0;
+    set('huelle', hullPct < 0.35 || breach ? 'alarm' : hullPct < 0.75 ? 'warn' : '');
     set('rakete', ship.incomingMissiles > 0 ? 'alarm' : ship.locked ? 'on' : '');
     this.lockedOut = this.lockedOut === undefined ? false : this.lockedOut;
     if ((this.annunciatorTick = (this.annunciatorTick || 0) + 1) % 10 === 0) this.lockedOut = encounters.massLocked();

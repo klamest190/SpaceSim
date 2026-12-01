@@ -36,6 +36,7 @@ import { Thermal } from './heat';
 import { Aero } from './aero';
 import { Trajectory } from './trajectory';
 import { Docking, corridorVelocity } from './docking';
+import { ShipSystems } from './shipSystems';
 import { RingField } from './ringField';
 import { PhotoMode } from './photo';
 import { OnFoot } from './onFoot';
@@ -118,6 +119,7 @@ class Game {
     this.ringField = new RingField(this, this.solarSystem.rockShapes, this.solarSystem.rockMaterials);
     this.photo = new PhotoMode(this);
     this.onFoot = new OnFoot(this);
+    this.shipSystems = new ShipSystems(this);
     this.crew = new Crew(this);
     this.rival = new Rival(this);
     this.radio = new Radio(this);
@@ -406,8 +408,18 @@ class Game {
 
     controls.onPress('n', () => { if (!this.paused) this.ui.navMap.toggle(); });
     controls.onPress('i', () => { if (this.flying() && !this.ui.navMap.isOpen) this.ui.openPause('log'); });
-    controls.onPress('up', () => { if (this.ui.navMap.isOpen) this.ui.navMap.moveSelection(-1); });
-    controls.onPress('down', () => { if (this.ui.navMap.isOpen) this.ui.navMap.moveSelection(1); });
+    // Arrow keys: the nav computer's list when it is open, otherwise the power distribution
+    // (← shields, → weapons, ↑ engines, ↓ even split)
+    controls.onPress('up', () => {
+      if (this.ui.navMap.isOpen) this.ui.navMap.moveSelection(-1);
+      else if (this.flying()) this.shipSystems.addPower('a');
+    });
+    controls.onPress('down', () => {
+      if (this.ui.navMap.isOpen) this.ui.navMap.moveSelection(1);
+      else if (this.flying()) this.shipSystems.balance();
+    });
+    controls.onPress('left', () => { if (!this.ui.navMap.isOpen && this.flying()) this.shipSystems.addPower('s'); });
+    controls.onPress('right', () => { if (!this.ui.navMap.isOpen && this.flying()) this.shipSystems.addPower('w'); });
     controls.onPress('enter', () => { if (this.ui.navMap.isOpen) this.ui.navMap.warp(); });
     controls.onPress('escape', () => {
       if (this.journal.isOpen) this.journal.close();
@@ -607,6 +619,7 @@ class Game {
     const ship = this.ship;
     this.onFoot.forceSit();
     this.surface.abort();
+    this.shipSystems.resetPower();
     if (ship.isDocked) {
       ship.isDocked = false;
       ship.dockedAt = null;
@@ -985,6 +998,7 @@ class Game {
       }
       this.trajectory.update(delta);
       this.docking.update(delta);
+      this.shipSystems.update(delta);
       this.heat.update(delta);
       this.updateFlightInfo();
       this.missions.update(delta);

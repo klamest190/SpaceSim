@@ -302,6 +302,12 @@ class Controls {
       case 'ArrowDown':
         keyTriggered = 'down';
         break;
+      case 'ArrowLeft':
+        keyTriggered = 'left';
+        break;
+      case 'ArrowRight':
+        keyTriggered = 'right';
+        break;
       case 'Enter':
       case 'NumpadEnter':
         keyTriggered = 'enter';

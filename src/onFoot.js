@@ -546,6 +546,7 @@ export class OnFoot {
       }
       return;
     }
+    if (id === 'repair' || id.startsWith('breach:')) { g.shipSystems.startWork(id); return; }
     if (id === 'status' || id === 'manifest') return;
     if (id === 'crate') {
       const k = this.focus.good;
@@ -604,6 +605,11 @@ export class OnFoot {
       const c = this.collisionCourse();
       if (c) { kind = 'collision'; text = `KOLLISIONSKURS: ${displayName(c).toUpperCase()}`; }
       else if (ship.hull / ship.maxHull < 0.3) { kind = 'hull'; text = 'HÜLLE KRITISCH'; }
+      else if (g.shipSystems && g.shipSystems.openBreaches().length) {
+        const b = g.shipSystems.openBreaches()[0];
+        kind = 'breach';
+        text = `HÜLLENBRUCH: ${b.room === 'cargo' ? 'FRACHTRAUM' : 'MASCHINENRAUM'}`;
+      }
       else if (g.heat.overheated) { kind = 'heat'; text = 'REAKTOR ÜBERHITZT'; }
     }
     this.alertText = text;
@@ -617,6 +623,7 @@ export class OnFoot {
           hostile: 'ROTER ALARM: Feindkontakt! Zurück an den Pilotensitz!',
           collision: `ALARM: Kollisionskurs auf ${displayName(this.collisionName || '')}! Ans Steuer!`,
           hull: 'ALARM: Hülle kritisch!',
+          breach: 'ALARM: Hüllenbruch! Zum Leck gehen und mit E abdichten.',
           heat: 'Reaktor überhitzt: Notkühlung im Maschinenraum (E am Reaktor)',
         }[kind];
         g.hud.toast(msg, 'warn');

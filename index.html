@@ -132,6 +132,7 @@
             <li><span>Z</span> Ziel anfunken</li>
             <li><span>F</span> Stabilisator an/aus</li>
             <li><span>L</span> Notkühlung (1 t Eis)</li>
+            <li><span>← → ↑ ↓</span> Energie: Schild · Waffen · Antrieb · gleich</li>
             <li><span>C · Mausrad</span> Cockpit / Außen</li>
             <li><span>Mittl. Maustaste</span> Umschauen</li>
             <li><span>E · U</span> Aufstehen, durchs Schiff gehen</li>
@@ -282,6 +283,9 @@
                 <line x1="14" y1="42.9" x2="14" y2="30.4" />
                 <polygon class="plan-canopy" points="45.8,22.8 54.2,22.8 58.4,41 57.2,50.9 42.8,50.9 41.6,41" />
               </g>
+              <!-- Holed rooms: cargo bay mid-ship, engine room aft -->
+              <rect id="plan-breach-cargo" class="plan-breach" x="40" y="56" width="20" height="26" />
+              <rect id="plan-breach-engine" class="plan-breach" x="41" y="84" width="18" height="13" />
             </svg>
             <div class="ship-readouts">
               <div class="vdu-row"><span>SCHILD</span><span id="shield-val" class="amber-text">100%</span></div>
@@ -292,8 +296,8 @@
               <div class="vdu-row"><span>TEMP</span><span class="amber-text"><span id="heat-val">15</span>%</span></div>
               <div class="energy-gauge heat-gauge" title="Temperatur der Radiatoren"><div class="energy-bar heat" id="heat-bar" style="width: 15%;"></div></div>
               <div class="vdu-row"><span>SPRIT <b id="fuel-val" class="amber-text">100</b></span><span>RAK <b id="missile-val" class="amber-text">2</b> TK <b id="flare-val" class="amber-text">4</b></span></div>
-              <div class="vdu-row ledger">KONTO <span><span id="hud-credits" class="amber-text">1000</span> Cr</span></div>
-              <div class="vdu-row">FRACHT <span><span id="hud-cargo">0 / 20</span> t</span></div>
+              <div class="vdu-row ledger">KONTO <span><span id="hud-credits" class="amber-text">1000</span> Cr · <span id="hud-cargo">0 / 20</span> t</span></div>
+              <div class="vdu-row power-row" title="Energie: ← Schilde, → Waffen, ↑ Antrieb, ↓ ausgleichen"><span>ENERGIE</span><span id="power-pips" class="power-pips"></span></div>
               <div class="sys-lamps" id="sys-lamps"><span data-sys="engine">ANT</span><span data-sys="weapons">WAF</span><span data-sys="sensors">SEN</span><span data-sys="warp">SPR</span></div>
             </div>
           </div>
@@ -313,6 +317,7 @@
         <div class="ext-row"><span>SCHILD</span><b id="ext-shield">100%</b></div>
         <div class="ext-row"><span>HÜLLE</span><b id="ext-hull">100%</b></div>
         <div class="ext-row"><span>TEMP</span><b id="ext-heat">15%</b></div>
+        <div class="ext-row"><span>ENERGIE</span><b id="ext-power">S2 W2 A2</b></div>
         <div class="ext-row"><span>ZIEL</span><b id="ext-target">---</b></div>
         <div class="ext-row"><span>AUTOPILOT</span><b id="ext-autopilot">BEREIT</b></div>
         <div class="ext-hint">Mausrad: ins Cockpit · N: Navkarte</div>

@@ -367,8 +367,15 @@ export class Spaceship {
 
   // Top speed with a damaged engine and any afterburner
   speedLimit() {
-    const limit = this.maxSpeed * (0.45 + 0.55 * this.systems.engine) * (this.speedScale || 1);
+    const ps = this.game && this.game.shipSystems;
+    const limit = this.maxSpeed * (0.45 + 0.55 * this.systems.engine) * (this.speedScale || 1) * (ps ? ps.speedMult() : 1);
     return this.dockingMode ? Math.min(limit, DOCK_SPEED) : limit;
+  }
+
+  // Share of reactor power in a system (shipSystems.js): 0.5 starved, 1 even split, 1.5 full
+  powerMult(k) {
+    const ps = this.game && this.game.shipSystems;
+    return ps ? ps.mult(k) : 1;
   }
 
   // A hit, from whoever. Shields first, on the side that was struck; what gets through hits the hull and maybe a subsystem.
@@ -400,6 +407,7 @@ export class Spaceship {
       this.shake = Math.max(this.shake, Math.min(1, 0.4 + rest * 0.03));
       sfx.hullHit(pan);
       this.damageSystems(rest);
+      if (this.game.shipSystems) this.game.shipSystems.onHullHit(local, rest);
     }
     if (kind === 'missile') this.shake = 1;
     if (this.hull <= 0) this.game.triggerShipExplosion(attacker && attacker.name ? attacker.name : 'Feindfeuer');
@@ -417,6 +425,7 @@ export class Spaceship {
 
   // Everything in working order again
   fullRepair() {
+    if (this.game && this.game.shipSystems) this.game.shipSystems.clearAll();
     this.hull = this.maxHull;
     Object.keys(this.systems).forEach((k) => { this.systems[k] = 1; });
     this.shield = this.maxShield;
@@ -467,7 +476,7 @@ export class Spaceship {
       this.shieldDelay -= delta;
     } else {
       const quarter = this.maxShield / 4;
-      const fill = (delta * this.shieldRecharge) / 4;
+      const fill = (delta * this.shieldRecharge * this.powerMult('s')) / 4;
       Object.keys(this.shields).forEach((q) => { this.shields[q] = Math.min(quarter, this.shields[q] + fill); });
     }
     this.shake = Math.max(0, this.shake - delta * 2.2);
@@ -537,7 +546,7 @@ export class Spaceship {
       this.fireCooldown -= delta;
     }
     
-    this.weaponEnergy = Math.min(100, this.weaponEnergy + delta * 22 * (0.4 + 0.6 * this.systems.weapons));
+    this.weaponEnergy = Math.min(100, this.weaponEnergy + delta * 22 * (0.4 + 0.6 * this.systems.weapons) * this.powerMult('w'));
 
     // Cannot shoot if docked, warping, or destroyed
     // In precision mode near a station Space works the up thrusters: the guns stay safed
@@ -608,7 +617,7 @@ export class Spaceship {
     const wants = controls.keys.boost && !this.dockingMode && !this.autopilotActive && !this.isWarping && this.boost > 1 && !this.game.heat.overheated;
     this.boosting = wants && (this.boost > 12 || this.boosting);
     if (this.boosting) this.boost = Math.max(0, this.boost - BOOST_DRAIN * delta);
-    else this.boost = Math.min(100, this.boost + BOOST_RECHARGE * delta);
+    else this.boost = Math.min(100, this.boost + BOOST_RECHARGE * delta * this.powerMult('a'));
   }
 
   // Keep the target inside the seeker's cone and the missile locks on
@@ -1101,7 +1110,8 @@ export class Spaceship {
 
   // What each thruster group can push, in units/s²
   thrusterPower() {
-    const engine = this.acceleration * (0.45 + 0.55 * this.systems.engine);
+    const ps = this.game && this.game.shipSystems;
+    const engine = this.acceleration * (0.45 + 0.55 * this.systems.engine) * (ps ? ps.thrustMult() : 1);
     return {
       main: engine * (this.boosting ? BOOST_THRUST : 1),
       retro: engine * RETRO_SHARE,
