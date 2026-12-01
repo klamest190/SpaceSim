@@ -9,6 +9,7 @@ import { BSC_COUNT, BSC_DATA } from './starCatalog';
 import { Plumes, PLUME_SETS } from './moons';
 import { Aurorae } from './aurora';
 import { Comets } from './comets';
+import { planetPosition, hasElements, daysSinceJ2000, dateFromDays, DAYS_PER_SECOND } from './ephemeris';
 
 // Orbits keep their true spacing (1 unit = 100.000 km); bodies are drawn far larger than true scale,
 // so a ship of 2 units is tiny beside them and planets read as worlds from afar.
@@ -546,6 +547,8 @@ export class SolarSystem {
     this.scene = scene;
     this.renderer = renderer;
     this.time = 0;
+    // The date in the game: today when the game starts, then on in the time lapse (ephemeris.js)
+    this.days = daysSinceJ2000();
     this.planets = [];
     
     // Space Stations, Asteroids & Trade Ships
@@ -724,6 +727,11 @@ export class SolarSystem {
     m.velocity.copy(m.parent.velocity).add(_vel);
     m.body.update(delta, this.time);
     m.body.mesh.rotation.y = m.angle + Math.PI;
+  }
+
+  // The date the game has reached (a JS Date)
+  date() {
+    return dateFromDays(this.days);
   }
 
   // The body whose gravity field holds a point: the nearest one within reach (a moon before its planet)
@@ -1241,6 +1249,7 @@ export class SolarSystem {
     }
 
     // 1. Planets: orbit, spin, and the orbital velocity the ship's stabilizer and station departures fly relative to
+    if (delta > 0) this.days += delta * DAYS_PER_SECOND;
     this.planets.forEach((p, index) => {
       if (p.parent) {
         this.updateMoon(p, delta);
@@ -1248,24 +1257,19 @@ export class SolarSystem {
       }
       const isSun = index === 0;
 
-      if (delta > 0 && !isSun) {
-        // Slow down planetary orbits for smoother gameplay/docking
-        const speedMultiplier = 0.08;
-        p.angle += p.orbitSpeed * delta * speedMultiplier;
+      _off.copy(p.currentPos);
+      if (!isSun && hasElements(p.name)) {
+        // Where the planet really is on this date: its true ellipse, tilted as it is
+        planetPosition(p.name, this.days, p.currentPos);
+      } else if (!isSun) {
+        // A body without elements: the old circle in the ecliptic
+        if (delta > 0) p.angle += p.orbitSpeed * delta * 0.08;
+        const r = p.data.realDist * DIST_SCALE;
+        p.currentPos.set(r * Math.cos(p.angle), 0, -r * Math.sin(p.angle));
       }
 
-      const r = isSun ? 0 : p.data.realDist * DIST_SCALE;
-      const prevX = p.currentPos.x;
-      const prevZ = p.currentPos.z;
-      // Counterclockwise seen from ecliptic north (+y), as the real planets go
-      p.currentPos.set(
-        r * Math.cos(p.angle),
-        0,
-        -r * Math.sin(p.angle)
-      );
-
       if (!p.velocity) p.velocity = new THREE.Vector3();
-      if (delta > 0) p.velocity.set((p.currentPos.x - prevX) / delta, 0, (p.currentPos.z - prevZ) / delta);
+      if (delta > 0) p.velocity.subVectors(p.currentPos, _off).divideScalar(delta);
 
       p.group.position.copy(p.currentPos);
       p.body.update(delta, this.time);
