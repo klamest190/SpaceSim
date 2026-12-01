@@ -270,6 +270,7 @@ class Game {
 
   applySettings() {
     const s = this.settings;
+    spaceAudio.setSpaceSound(s.spaceSound);
     pilotSettings.sensitivity = s.sensitivity;
     pilotSettings.invertY = s.invertY;
     music.setEnabled(s.music);
@@ -999,6 +1000,9 @@ class Game {
       this.trajectory.update(delta);
       this.docking.update(delta);
       this.shipSystems.update(delta);
+      // The bridge speakers, heard from wherever the pilot is: full at the seat, through the doors elsewhere
+      const onBridge = !this.onFoot.active || this.onFoot.eye.z < -2.2;
+      spaceAudio.updateSensors(delta, this.ship.systems.sensors, onBridge ? 1 : 0.35);
       this.heat.update(delta);
       this.updateFlightInfo();
       this.missions.update(delta);

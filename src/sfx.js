@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { spaceAudio as a } from './audio';
 
 // Combat and world sounds, placed in space: louder when close, panned to where they happen relative to the nose.
-// All synthesized on top of the primitives in audio.js and sent through its bus.
+// All synthesized on top of the primitives in audio.js and sent through its bus. Things outside the ship go
+// through the sensor bus (opts.sensor, see audio.js); what reaches the hull itself (hits, the shock and debris
+// of a close explosion) is heard directly.
 
 const REF = 90;      // full volume inside this distance
 const CUTOFF = 1800; // silent beyond this
+const SHOCK_REACH = 70; // a blast this close throws gas and debris against the hull
 const v = new THREE.Vector3();
 const inv = new THREE.Quaternion();
 
@@ -41,7 +44,7 @@ class SFX {
     const g = a.gain();
     a.envelope(g.gain, t, opts.attack || 0.002, Math.max(0.0002, level), dur);
     o.connect(g);
-    a.out(g, { pan: opts.pan || 0, reverb: opts.reverb ?? 0.12 });
+    a.out(g, { pan: opts.pan || 0, reverb: opts.reverb ?? 0.12, sensor: !!opts.sensor });
     o.start(t);
     o.stop(t + dur + 0.05);
   }
@@ -57,7 +60,7 @@ class SFX {
     const g = a.gain();
     a.envelope(g.gain, t, opts.attack || 0.002, Math.max(0.0002, level), dur);
     n.connect(f).connect(g);
-    a.out(g, { pan: opts.pan || 0, reverb: opts.reverb ?? 0.15 });
+    a.out(g, { pan: opts.pan || 0, reverb: opts.reverb ?? 0.15, sensor: !!opts.sensor });
     n.start(t, Math.random());
     n.stop(t + dur + 0.05);
   }
@@ -72,7 +75,7 @@ class SFX {
     this.lastNpcLaser = now;
     const f0 = faction === 'pirate' ? 900 : faction === 'police' ? 2100 : 1500;
     const type = faction === 'pirate' ? 'sawtooth' : 'triangle';
-    this.tone(now, type, f0 * (0.92 + Math.random() * 0.16), f0 * 0.12, 0.16, 0.13 * place.level, { pan: place.pan, reverb: 0.25 });
+    this.tone(now, type, f0 * (0.92 + Math.random() * 0.16), f0 * 0.12, 0.16, 0.13 * place.level, { pan: place.pan, reverb: 0.25, sensor: true });
   }
 
   // My shot connected
@@ -106,15 +109,36 @@ class SFX {
     this.burst(t + 0.05, 'white', 'highpass', 5000, 0.7, 0.14, 0.09, { pan, reverb: 0.2 }); // sparks in the cockpit
   }
 
+  // The sensors' rendering of a blast, and when it was close, what actually hits the hull: the gas front and
+  // then the debris, arriving a moment later
   explosionAt(pos, scale = 1) {
     if (!this.ready) return;
     const place = this.place(pos);
     if (!place) return;
     const t = a.now;
     const level = place.level * Math.min(1.1, 0.45 + scale * 0.35);
-    this.tone(t, 'sine', 120, 26, 0.9 + scale * 0.3, 0.75 * level, { pan: place.pan, reverb: 0.5 });
-    this.burst(t, 'brown', 'lowpass', 1400, 0.7, 0.9 + scale * 0.4, 0.95 * level, { pan: place.pan, freqTo: 180, reverb: 0.6 });
-    this.burst(t, 'white', 'bandpass', 2400, 0.9, 0.22, 0.45 * level, { pan: place.pan, freqTo: 600, reverb: 0.4 });
+    const sensor = { pan: place.pan, sensor: true };
+    this.tone(t, 'sine', 120, 26, 0.9 + scale * 0.3, 0.75 * level, { ...sensor, reverb: 0.5 });
+    this.burst(t, 'brown', 'lowpass', 1400, 0.7, 0.9 + scale * 0.4, 0.95 * level, { ...sensor, freqTo: 180, reverb: 0.6 });
+    this.burst(t, 'white', 'bandpass', 2400, 0.9, 0.22, 0.45 * level, { ...sensor, freqTo: 600, reverb: 0.4 });
+    const d = this.listener ? pos.distanceTo(this.listener.position) : Infinity;
+    const reach = SHOCK_REACH * (0.7 + scale * 0.3);
+    if (d < reach) this.hullShock((1 - d / reach) * Math.min(1.2, 0.6 + scale * 0.3), place.pan, 0.06 + d / 260);
+  }
+
+  // Gas and fragments striking the hull: a dull boom in the frame, then a rattle of pieces on the plating
+  hullShock(k, pan = 0, delay = 0.1) {
+    if (!this.ready || k <= 0.02) return;
+    const t = a.now + delay;
+    this.tone(t, 'sine', 70, 30, 0.5, 0.55 * k, { pan, reverb: 0.15 });
+    this.burst(t, 'brown', 'lowpass', 500, 0.7, 0.35, 0.5 * k, { pan, reverb: 0.1 });
+    const pieces = Math.round(3 + k * 9);
+    for (let i = 0; i < pieces; i++) {
+      const at = t + 0.12 + Math.random() * (0.35 + k * 0.6);
+      const p = THREE.MathUtils.clamp(pan + (Math.random() - 0.5) * 1.2, -0.9, 0.9);
+      this.burst(at, 'white', 'bandpass', 1800 + Math.random() * 3500, 3, 0.025 + Math.random() * 0.03, (0.05 + Math.random() * 0.12) * k, { pan: p, reverb: 0.05 });
+      this.tone(at, 'triangle', 700 + Math.random() * 900, 300, 0.04, 0.03 * k, { pan: p, reverb: 0.05 });
+    }
   }
 
   missileLaunch(pos) {
@@ -122,8 +146,9 @@ class SFX {
     const place = pos ? this.place(pos) : { level: 1, pan: 0 };
     if (!place) return;
     const t = a.now;
-    this.burst(t, 'white', 'bandpass', 900, 1.2, 0.9, 0.42 * place.level, { pan: place.pan, freqTo: 3400, reverb: 0.35, attack: 0.02 });
-    this.tone(t, 'sawtooth', 110, 420, 0.65, 0.14 * place.level, { pan: place.pan, reverb: 0.3 });
+    const sensor = !!pos;
+    this.burst(t, 'white', 'bandpass', 900, 1.2, 0.9, 0.42 * place.level, { pan: place.pan, freqTo: 3400, reverb: 0.35, attack: 0.02, sensor });
+    this.tone(t, 'sawtooth', 110, 420, 0.65, 0.14 * place.level, { pan: place.pan, reverb: 0.3, sensor });
   }
 
   // Pylon release: a mechanical clunk in the airframe
@@ -144,10 +169,11 @@ class SFX {
     if (!place) return;
     const t = a.now;
     const l = place.level;
-    this.burst(t, 'white', 'highpass', 1800, 0.7, 0.06, 0.4 * l, { pan: place.pan, reverb: 0.3 });
-    this.burst(t, 'pink', 'bandpass', 700, 0.8, 2.4, 0.5 * l, { pan: place.pan, freqTo: 2600, reverb: 0.45, attack: 0.05 });
-    this.burst(t, 'brown', 'lowpass', 500, 0.7, 1.8, 0.45 * l, { pan: place.pan, reverb: 0.3, attack: 0.03 });
-    this.tone(t, 'sawtooth', 90, 260, 1.6, 0.07 * l, { pan: place.pan, reverb: 0.3, attack: 0.05 });
+    const o = { pan: place.pan, sensor: true };
+    this.burst(t, 'white', 'highpass', 1800, 0.7, 0.06, 0.4 * l, { ...o, reverb: 0.3 });
+    this.burst(t, 'pink', 'bandpass', 700, 0.8, 2.4, 0.5 * l, { ...o, freqTo: 2600, reverb: 0.45, attack: 0.05 });
+    this.burst(t, 'brown', 'lowpass', 500, 0.7, 1.8, 0.45 * l, { ...o, reverb: 0.3, attack: 0.03 });
+    this.tone(t, 'sawtooth', 90, 260, 1.6, 0.07 * l, { ...o, reverb: 0.3, attack: 0.05 });
   }
 
   // Searching for lock: a tick that speeds up. Locked: a steady double tone.
@@ -294,8 +320,8 @@ class SFX {
     const place = this.place(pos);
     if (!place) return;
     const t = a.now;
-    this.tone(t, 'sawtooth', 240, 1800, 0.25, 0.14 * place.level, { pan: place.pan, reverb: 0.5 });
-    this.burst(t, 'pink', 'bandpass', 1200, 1, 0.5, 0.25 * place.level, { pan: place.pan, freqTo: 240, reverb: 0.5 });
+    this.tone(t, 'sawtooth', 240, 1800, 0.25, 0.14 * place.level, { pan: place.pan, reverb: 0.5, sensor: true });
+    this.burst(t, 'pink', 'bandpass', 1200, 1, 0.5, 0.25 * place.level, { pan: place.pan, freqTo: 240, reverb: 0.5, sensor: true });
   }
 
   crash() {

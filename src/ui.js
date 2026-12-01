@@ -333,6 +333,9 @@ export class UI {
       detailHint.hidden = detail.value === detailAtStart;
       this.game.applySettings();
     });
+    const spaceSel = document.getElementById('set-space-sound');
+    spaceSel.value = s.spaceSound === 'cinema' ? 'cinema' : 'sensor';
+    spaceSel.addEventListener('change', () => { s.spaceSound = spaceSel.value; this.game.applySettings(); });
     const cockpitSel = document.getElementById('set-cockpit');
     cockpitSel.value = s.cockpit3d === false ? 'flat' : '3d';
     cockpitSel.addEventListener('change', () => { s.cockpit3d = cockpitSel.value === '3d'; this.game.applySettings(); });

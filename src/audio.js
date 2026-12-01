@@ -4,6 +4,13 @@
 // a compressor glues layers together and keeps stacked effects from clipping.
 // Each effect is built from layers the way film sound is: a transient for the attack, a tonal body,
 // filtered noise for air and texture, and a sub layer for weight.
+//
+// Space carries no sound. What happens outside the hull (other ships' guns, explosions, missiles, jumps) is
+// heard the way a real ship would let you hear it: the sensors pick it up and the cockpit speakers play it back,
+// a band-limited, slightly driven and dry signal on its own bus (out(..., { sensor: true })). Damaged sensors
+// make it quieter and drop out; walking the ship you hear the bridge speakers through the doors. What touches
+// the ship itself (hits, debris, clamps, its own guns and engines) comes straight through the hull, full range.
+// The setting "Weltraumton: Kino" turns the sensor bus back into plain film sound.
 
 const MASTER_VOLUME = 0.5;
 
@@ -15,6 +22,9 @@ class SpaceAudio {
     this.noise = {};
     this.laserSide = 1;
     this.tractorOn = false;
+    this.spaceSound = 'sensor';   // 'sensor' or 'cinema'
+    this.sensorLevel = 1;
+    this.dropout = 0;
   }
 
   init() {
@@ -36,6 +46,19 @@ class SpaceAudio {
 
       this.bus = ctx.createGain();
       this.bus.connect(this.compressor);
+
+      // The sensor bus: band-limited like a cockpit speaker, softly driven, then into the cabin
+      this.sensorIn = ctx.createGain();
+      this.sensorHP = this.filter('highpass', 170, 0.6);
+      this.sensorLP = this.filter('lowpass', 4300, 0.9);
+      this.sensorPeak = ctx.createBiquadFilter();
+      this.sensorPeak.type = 'peaking';
+      this.sensorPeak.frequency.value = 1500;
+      this.sensorPeak.Q.value = 0.8;
+      this.sensorShape = ctx.createWaveShaper();
+      this.sensorOut = ctx.createGain();
+      this.sensorIn.connect(this.sensorHP).connect(this.sensorLP).connect(this.sensorPeak).connect(this.sensorShape).connect(this.sensorOut).connect(this.bus);
+      this.applySpaceSound();
 
       this.reverb = ctx.createConvolver();
       this.reverb.buffer = this.makeImpulse(2.6, 2.4);
@@ -148,7 +171,7 @@ class SpaceAudio {
   }
 
   // Route a voice to the bus, panned, with some of it sent to the reverb
-  out(node, { pan = 0, reverb = 0.15 } = {}) {
+  out(node, { pan = 0, reverb = 0.15, sensor = false } = {}) {
     let tail = node;
     if (pan !== 0 && this.ctx.createStereoPanner) {
       const p = this.ctx.createStereoPanner();
@@ -156,7 +179,9 @@ class SpaceAudio {
       node.connect(p);
       tail = p;
     }
-    tail.connect(this.bus);
+    tail.connect(sensor && this.sensorIn ? this.sensorIn : this.bus);
+    // Sensor playback is dry: no space round it, only a touch of cabin from the speaker
+    if (sensor && this.spaceSound === 'sensor') reverb *= 0.25;
     if (reverb > 0) {
       const send = this.gain(reverb);
       tail.connect(send);
@@ -440,6 +465,16 @@ class SpaceAudio {
         mod.stop(t + fall + 0.08);
       });
 
+      // The capacitor bank discharging: a dull knock in the frame under the pilot
+      const knock = this.osc('sine', 95);
+      knock.frequency.setValueAtTime(95, t);
+      knock.frequency.exponentialRampToValueAtTime(42, t + 0.09);
+      const knockGain = this.gain();
+      this.envelope(knockGain.gain, t, 0.002, 0.13, 0.09);
+      knock.connect(knockGain).connect(voice);
+      knock.start(t);
+      knock.stop(t + 0.12);
+
       const click = this.noiseSource('white');
       const clickHp = this.filter('highpass', 3000, 0.7);
       const clickGain = this.gain();
@@ -601,6 +636,42 @@ class SpaceAudio {
       grain.start(at, Math.random() * 2);
       grain.stop(at + 0.14);
     }
+  }
+
+  // 'sensor' (default) or 'cinema'
+  setSpaceSound(mode) {
+    this.spaceSound = mode === 'cinema' ? 'cinema' : 'sensor';
+    if (this.initialized) this.applySpaceSound();
+  }
+
+  applySpaceSound() {
+    const sensor = this.spaceSound === 'sensor';
+    const t = this.ctx.currentTime;
+    this.sensorHP.frequency.setValueAtTime(sensor ? 170 : 10, t);
+    this.sensorLP.frequency.setValueAtTime(sensor ? 4300 : 20000, t);
+    this.sensorPeak.gain.setValueAtTime(sensor ? 4 : 0, t);
+    // A soft tanh curve: a speaker pushed a little; linear for film sound
+    const n = 1024;
+    const curve = new Float32Array(n);
+    const drive = sensor ? 2.2 : 0;
+    for (let i = 0; i < n; i++) {
+      const x = (i / (n - 1)) * 2 - 1;
+      curve[i] = drive > 0 ? Math.tanh(x * drive) / Math.tanh(drive) : x;
+    }
+    this.sensorShape.curve = curve;
+    this.sensorOut.gain.setValueAtTime(sensor ? this.sensorLevel * 0.85 : 1, t);
+  }
+
+  // Every frame: how well the sensors work (0..1) and how well the bridge speakers are heard (1 at the seat)
+  updateSensors(dt, health, hearing) {
+    if (!this.initialized || this.spaceSound !== 'sensor') return;
+    // Damaged sensors drop out now and then, and are quieter
+    if (this.dropout > 0) this.dropout -= dt;
+    else if (health < 0.6 && Math.random() < (0.6 - health) * dt * 3) this.dropout = 0.08 + Math.random() * 0.35;
+    const level = this.dropout > 0 ? 0.05 : (0.3 + 0.7 * Math.min(1, health / 0.8)) * hearing;
+    if (Math.abs(level - this.sensorLevel) < 0.01) return;
+    this.sensorLevel = level;
+    this.sensorOut.gain.setTargetAtTime(level * 0.85, this.ctx.currentTime, this.dropout > 0 ? 0.01 : 0.08);
   }
 
   setMute(muted) {
