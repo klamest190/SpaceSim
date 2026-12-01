@@ -292,7 +292,8 @@ class Game {
       .normalize();
     this.ship.position.copy(earth.currentPos).addScaledVector(out, earth.data.baseRadius * 1.75);
     if (earthStation) {
-      earthStation.orbitAngle = Math.atan2(out.z, out.x) + 0.32;
+      // Stations orbit prograde: angle a points along (cos a, ·, -sin a); a little ahead of the ship
+      earthStation.orbitAngle = Math.atan2(-out.z, out.x) + 0.32;
       this.solarSystem.update(0);
     }
     const lookAt = earthStation ? earthStation.mesh.position.clone().lerp(earth.currentPos, 0.35) : earth.currentPos;
@@ -493,12 +494,12 @@ class Game {
     this.ship.dockedAt = null;
     this.ui.closeSpaceport();
     if (st) {
-      // Out through the bay doors, drifting clear, at rest relative to the station's planet
+      // Out through the bay doors, drifting clear, still moving with the station along its orbit
       const out = this.ship.stationOutward(st, this.solarSystem);
       this.ship.position.copy(st.mesh.position).addScaledVector(out, stationHoldStandoff(st) + 4);
       this.orientShip(this.ship.position.clone().add(out));
       const planet = this.solarSystem.planets[st.planetIndex];
-      this.ship.velocity.copy(planet.velocity || ZERO).addScaledVector(out, 8);
+      this.ship.velocity.copy(st.velocity || planet.velocity || ZERO).addScaledVector(out, 8);
       this.ship.throttle = 0;
       this.ship.targetObject = null;
     }
@@ -519,6 +520,8 @@ class Game {
   flyToTarget() {
     if (!this.flying()) return;
     if (this.ui.navMap.isOpen) this.ui.navMap.warp();
+    // From a parking orbit X jumps straight on to a new target; the orbit's own planet lets go of the orbit
+    else if (this.ship.isInParkingOrbit() && this.ship.targetObject !== this.ship.orbitBody) this.triggerWarpJump();
     else if (this.ship.autopilotActive || this.isBesideTargetStation()) this.ship.toggleAutopilot();
     else this.triggerWarpJump();
   }
@@ -531,7 +534,7 @@ class Game {
   // Aiming at an object makes it the target, but only when the pilot turns the nose to it
   updateAimedTarget() {
     const ship = this.ship;
-    if (ship.isDocked || ship.isWarping || ship.isDestroyed || ship.autopilotActive || this.ui.navMap.isOpen) return;
+    if (ship.isDocked || ship.isWarping || ship.isDestroyed || (ship.autopilotActive && !ship.isInParkingOrbit()) || this.ui.navMap.isOpen) return;
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.quaternion);
     if (!this.aimReference) this.aimReference = forward.clone();
     if (forward.angleTo(this.aimReference) < AIM_TURN) return;
@@ -827,7 +830,14 @@ class Game {
         }
         if (isPlanet) {
           if (target.velocity) this.ship.velocity.copy(target.velocity);
-          if (!this.ui.tutorial.active) this.ui.tutorial.say(`${displayName(target.name)} erreicht. Du hast die Steuerung.`, 5000);
+          // Arrived: the autopilot swings straight into a circular parking orbit
+          if (this.ship.targetObject === target) {
+            this.ship.autopilotActive = true;
+            this.ship.handleAutopilot(0, this.solarSystem);
+          }
+          const lap = Math.round(this.ship.orbitPeriod());
+          const lapText = lap > 0 ? ` Parkorbit, Umlauf ${Math.floor(lap / 60)}:${String(lap % 60).padStart(2, '0')} min.` : '';
+          if (!this.ui.tutorial.active) this.ui.tutorial.say(`${displayName(target.name)} erreicht.${lapText} W, S oder die Maus übernimmt.`, 6000);
         }
       }
     }

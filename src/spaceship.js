@@ -26,6 +26,22 @@ const SPACE_SPEED = 2;
 // is as fast as before
 const BOOST_SPEED = 3.75;
 
+// The thrusters, as shares of the main engine's push. The stabilizer flies with these too: it can only correct a
+// drift as fast as the thrusters on that axis allow, so the ship slides through hard turns and has weight.
+const RETRO_SHARE = 0.6;   // braking and reverse: the nose thrusters
+const RCS_SHARE = 0.5;     // sideways and up / down: the manoeuvring jets
+const BOOST_THRUST = 4;    // the afterburner pushes this many times harder than the main engine
+const ROLL_RATE = 1.8;     // radians per second
+const ROLL_ACCEL = 7;      // radians per second², what the roll jets can do
+const LIMITER_MARGIN = 1.05; // with the stabilizer off the speed limiter only brakes above this share of the limit
+const RCS_PUFF_EVERY = 0.07; // seconds between puffs of one thruster group
+
+const _f = new THREE.Vector3();
+const _r = new THREE.Vector3();
+const _u = new THREE.Vector3();
+const _e = new THREE.Vector3();
+const _w = new THREE.Vector3();
+
 // Stations differ in size, so the distances around them follow: waiting point, docking range, closest approach
 export const stationHoldStandoff = (st) => st.size + 24;
 export const stationDockRange = (st) => st.size + 13;
@@ -36,9 +52,21 @@ const departureRange = (st) => st.size + 26;
 // Where the pilot's mouse settings live; the pause menu writes them
 export const pilotSettings = { sensitivity: 1, invertY: false };
 
-// Radius of a body's gravity field (also the range in which it is the stabilizer's reference frame)
+// Radius of a body's gravity field, its sphere of influence (also the range in which it is the stabilizer's
+// reference frame). Inside it the body alone steers a free-falling ship: patched conics, as real flight planning does.
+export const GRAVITY_REACH = 5.0;
 export function gravityRadius(p) {
-  return p.radius * (p.name === 'Sun' ? 1.8 : 4.0);
+  return p.radius * (p.name === 'Sun' ? 1.8 : GRAVITY_REACH);
+}
+
+// Gravitational parameter (GM) of a body in game units: surface pull times radius squared
+export function gravityMu(p) {
+  return p.data.gravity * p.radius * p.radius;
+}
+
+// Speed of a circular orbit at distance r from the body's centre
+export function circularSpeed(p, r) {
+  return Math.sqrt(gravityMu(p) / r);
 }
 
 // The autopilot parks this far from a planet's centre: the planet fills much of the view, the atmosphere is a short flight away
@@ -141,6 +169,7 @@ export class Spaceship {
     // Parked at the destination: stationHold rides along with a station, planetHold is the offset from a planet
     this.stationHold = null;
     this.planetHold = null;
+    this.orbitBody = null;
     this.holdTarget = null;
     this.holdStandoff = null;
 
@@ -164,7 +193,20 @@ export class Spaceship {
     this.atmosphereContact = 0; // seconds left on the warning after touching an atmosphere floor
     this.gravityPullDir = new THREE.Vector3();
     this.gravityAccel = new THREE.Vector3(); // this frame's pull, felt by nobody aboard: free fall
-    
+
+    // Parking orbit around a planet (autopilot hold): axis and angular rate of the circle
+    this.orbitAxis = new THREE.Vector3(0, 1, 0);
+    this.orbitRate = 0;
+
+    // What the thrusters did this frame, per ship axis as a share of what they can (x right, y up, z forward),
+    // and how hard the rotation jets worked; drives the puffs and the hiss
+    this.thrustUse = new THREE.Vector3();
+    this.rotJets = 0;
+    this.lastTurn = { yaw: 0, pitch: 0 };
+    this.rcsTimers = { x: 0, y: 0, z: 0, rot: 0 };
+    this.rcsSoundTimer = 0;
+    this.limiterActive = false;
+
     // Apply stats from current upgrades
     this.applyUpgrades();
 
@@ -375,6 +417,9 @@ export class Spaceship {
 
   createSpaceshipMesh() {
     this.model = new ShipModel(this.renderer);
+    // Where the manoeuvring jets sit: just inside the hull's bounding box, at nose and tail
+    const box = new THREE.Box3().setFromObject(this.model.group);
+    this.jetBox = box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-0.8, -0.35, -1.6), new THREE.Vector3(0.8, 0.35, 1.3)) : box;
     return this.model.group;
   }
 
@@ -474,6 +519,7 @@ export class Spaceship {
 
     // 7. Apply translation and particles
     this.applyPhysics(delta);
+    this.emitRcs(delta);
     this.emitParticles();
     this.updateParticles(delta);
     this.updateSound();
@@ -670,11 +716,9 @@ export class Spaceship {
     this.autopilotActive = !this.autopilotActive;
     this.clearHold();
     if (wasStationApproach) this.departFromStation();
-    // Parked at a planet: hand over at rest relative to it, so nothing carries the ship into the surface
-    if (wasPlanetHold) {
-      this.velocity.copy(this.frameVelocity);
-      this.throttle = 0;
-    }
+    // Leaving a parking orbit: the ship keeps its orbital speed. With the stabilizer off it stays in orbit;
+    // with it on the thrusters bring it to rest relative to the planet.
+    if (wasPlanetHold) this.throttle = 0;
     spaceAudio.playAutopilotAlert(this.autopilotActive);
   }
 
@@ -711,7 +755,8 @@ export class Spaceship {
     const out = this.position.clone().sub(this.solarSystem.planets[this.targetObject.planetIndex].group.position).normalize();
     this.departureVelocity.copy(out).multiplyScalar(DEPARTURE_SPEED);
     this.departureTime = DEPARTURE_TIME;
-    this.velocity.copy(this.frameVelocity).add(this.departureVelocity);
+    // Moving with the station along its orbit, plus the push away from it
+    this.velocity.copy(this.targetObject.velocity || this.frameVelocity).add(this.departureVelocity);
     this.throttle = 0;
   }
 
@@ -735,6 +780,13 @@ export class Spaceship {
   }
 
   handleAutopilot(delta, solarSystem) {
+    // In a parking orbit a new target (or none) only changes what X jumps to: the orbit goes on until the pilot
+    // leaves it
+    if (this.isInParkingOrbit() && this.targetObject !== this.orbitBody) {
+      this.flyParkingOrbit(this.orbitBody, delta);
+      return;
+    }
+
     if (!this.targetObject) {
       this.autopilotActive = false;
       spaceAudio.playAutopilotAlert(false);
@@ -752,21 +804,25 @@ export class Spaceship {
       if (this.holdStandoff === null) this.holdStandoff = stationHoldStandoff(this.targetObject);
       const dockPoint = this.stationDockPoint(this.targetObject, this.holdStandoff, solarSystem);
       const dockDist = dockPoint.distanceTo(this.position);
-      if (this.stationHold || dockDist <= 0.3) {
-        this.stationHold = true;
-        this.position.copy(dockPoint);
-        this.alignTowards(this.stationOutward(this.targetObject, solarSystem).negate(), delta);
-        this.velocity.set(0, 0, 0);
-        this.throttle = 0;
-        return;
-      }
       // The dock point circles with the station; match its motion, then close the remaining gap
       const dockVelocity = new THREE.Vector3();
       if (this.lastDockPoint && this.lastDockStation === this.targetObject) {
         dockVelocity.subVectors(dockPoint, this.lastDockPoint).divideScalar(delta);
+      } else if (this.targetObject.velocity) {
+        dockVelocity.copy(this.targetObject.velocity);
       }
       this.lastDockPoint = dockPoint.clone();
       this.lastDockStation = this.targetObject;
+
+      if (this.stationHold || dockDist <= 0.3) {
+        // Holding station: flying in formation with it along its orbit
+        this.stationHold = true;
+        this.position.copy(dockPoint);
+        this.alignTowards(this.stationOutward(this.targetObject, solarSystem).negate(), delta);
+        this.velocity.copy(dockVelocity);
+        this.throttle = 0;
+        return;
+      }
 
       const approachDir = this.avoidPlanets(dockPoint, solarSystem);
       if (dockDist < 3.0) {
@@ -779,15 +835,12 @@ export class Spaceship {
       return;
     }
 
-    // Planets and the Sun: park on the near side at a safe distance and stay there, moving with the planet
+    // Planets and the Sun: brake in on the near side and swing into a circular parking orbit at a safe height
     if (solarSystem && solarSystem.planets.includes(this.targetObject)) {
       const planet = this.targetObject;
       const center = planet.group.position;
       if (this.planetHold) {
-        this.position.copy(center).add(this.planetHold);
-        this.alignTowards(this.planetHold.clone().negate().normalize(), delta);
-        this.velocity.set(0, 0, 0);
-        this.throttle = 0;
+        this.flyParkingOrbit(planet, delta);
         return;
       }
 
@@ -796,7 +849,8 @@ export class Spaceship {
       const holdPoint = center.clone().add(outward.normalize().multiplyScalar(planetHoldDistance(planet)));
       const gap = holdPoint.distanceTo(this.position);
       if (gap <= 0.5) {
-        this.planetHold = holdPoint.sub(center);
+        this.enterParkingOrbit(planet, holdPoint.sub(center));
+        this.flyParkingOrbit(planet, 0);
         return;
       }
 
@@ -829,6 +883,37 @@ export class Spaceship {
 
     const cruiseMaxSpeed = Math.min(this.autopilotCruiseSpeed, distance * 8.0);
     this.velocity.copy(targetDir.multiplyScalar(cruiseMaxSpeed));
+  }
+
+  // A circular orbit through `rel` (offset from the planet's centre), tipped as little as possible out of the
+  // ecliptic so it runs prograde, west to east, like the planets themselves
+  enterParkingOrbit(planet, rel) {
+    this.planetHold = rel.clone();
+    this.orbitBody = planet;
+    const d = _e.copy(rel).normalize();
+    const axis = this.orbitAxis.set(0, 1, 0).addScaledVector(d, -d.y);
+    if (axis.lengthSq() < 1e-4) axis.set(1, 0, 0).addScaledVector(d, -d.x);
+    axis.normalize();
+    this.orbitRate = Math.sqrt(gravityMu(planet) / rel.lengthSq() / rel.length());
+  }
+
+  // One step along the parking orbit: the true orbital velocity, the nose on the planet below
+  flyParkingOrbit(planet, delta) {
+    if (delta > 0) this.planetHold.applyAxisAngle(this.orbitAxis, this.orbitRate * delta);
+    this.position.copy(planet.group.position).add(this.planetHold);
+    this.velocity.crossVectors(this.orbitAxis, this.planetHold).multiplyScalar(this.orbitRate);
+    if (planet.velocity) this.velocity.add(planet.velocity);
+    this.alignTowards(_e.copy(this.planetHold).negate().normalize(), delta);
+    this.throttle = 0;
+  }
+
+  isInParkingOrbit() {
+    return !!(this.autopilotActive && this.planetHold && this.orbitBody);
+  }
+
+  // Seconds per lap of the current parking orbit
+  orbitPeriod() {
+    return this.planetHold && this.orbitRate > 0 ? (2 * Math.PI) / this.orbitRate : 0;
   }
 
   // Direction towards targetPos, detouring around any planet that blocks the straight line
@@ -911,13 +996,20 @@ export class Spaceship {
       this.headLook.pitch += (0 - this.headLook.pitch) * 12.0 * delta;
     }
 
-    const rollSpeed = 1.8;
-    if (controls.keys.rollLeft) {
-      this.rotationSpeed.roll = rollSpeed;
-    } else if (controls.keys.rollRight) {
-      this.rotationSpeed.roll = -rollSpeed;
-    } else {
-      this.rotationSpeed.roll += (0 - this.rotationSpeed.roll) * 5.0 * delta;
+    // Roll: the roll jets spin the ship up and down again at the rate they can, they don't snap
+    const rollWant = controls.keys.rollLeft ? ROLL_RATE : controls.keys.rollRight ? -ROLL_RATE : 0;
+    const rollStep = ROLL_ACCEL * (0.5 + 0.5 * this.systems.engine) * delta;
+    const rollErr = rollWant - this.rotationSpeed.roll;
+    this.rotationSpeed.roll += THREE.MathUtils.clamp(rollErr, -rollStep, rollStep);
+
+    // How hard the rotation jets worked: changes in turn rate, not the turn itself
+    if (delta > 0) {
+      const yawAcc = Math.abs(this.rotationSpeed.yaw / delta - this.lastTurn.yaw);
+      const pitchAcc = Math.abs(this.rotationSpeed.pitch / delta - this.lastTurn.pitch);
+      this.lastTurn.yaw = this.rotationSpeed.yaw / delta;
+      this.lastTurn.pitch = this.rotationSpeed.pitch / delta;
+      const rollUse = Math.abs(rollErr) > 0.05 ? 0.6 : 0;
+      this.rotJets = Math.min(1, Math.max(rollUse, (yawAcc + pitchAcc) / (this.turnRate * 6)));
     }
   }
 
@@ -925,27 +1017,23 @@ export class Spaceship {
   applyGravityPull(delta, solarSystem) {
     this.gravityFieldActive = false;
     this.gravityAccel.set(0, 0, 0);
-    
-    // Autopilot and warp computers steer around gravity loops automatically; departure thrusters outpull it
-    if (this.autopilotActive || this.isWarping || this.departureTime > 0) return;
+    if (this.isWarping) return;
 
+    // The pull is always worked out: in a parking orbit or holding with a station the ship falls freely too,
+    // and the crew must not feel the curve. The autopilot flies its own course and departure thrusters outpull it.
+    const free = !this.autopilotActive && this.departureTime <= 0;
     solarSystem.planets.forEach(p => {
-      const pPos = p.group.position.clone();
-      const dist = this.position.distanceTo(pPos);
-
+      const dist = this.position.distanceTo(p.group.position);
       if (dist < gravityRadius(p) && dist > p.radius * 0.5) {
-        this.gravityFieldActive = true;
-        
-        const pullDir = pPos.sub(this.position).normalize();
-        this.gravityPullDir.copy(pullDir);
-
+        const pullDir = _w.copy(p.group.position).sub(this.position).normalize();
         // Surface gravity, falling off with the square of the distance
         const forceMag = p.data.gravity * (p.radius / dist) ** 2;
         this.gravityAccel.addScaledVector(pullDir, forceMag);
-        const gravityForce = pullDir.multiplyScalar(forceMag * delta);
-        
-        // Accumulate velocity pulling towards the planet!
-        this.velocity.add(gravityForce);
+        if (free) {
+          this.gravityFieldActive = true;
+          this.gravityPullDir.copy(pullDir);
+          this.velocity.addScaledVector(pullDir, forceMag * delta);
+        }
       }
     });
   }
@@ -970,57 +1058,154 @@ export class Spaceship {
     this.quaternion.premultiply(qPitch).premultiply(qYaw).premultiply(qRoll);
     this.mesh.quaternion.copy(this.quaternion);
 
-    if (!this.autopilotActive) {
-      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.quaternion);
-      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.quaternion);
-
-      const limit = this.speedLimit();
-      const targetSpeed = this.boosting ? limit * BOOST_SPEED : this.throttle * limit;
-
-      if (this.flightAssist) {
-        const idealVelocity = forward.clone().multiplyScalar(targetSpeed);
-        
-        let strafeDir = 0;
-        if (controls.keys.strafeLeft) strafeDir = -1;
-        if (controls.keys.strafeRight) strafeDir = 1;
-        
-        const strafeSpeed = limit * 0.4;
-        const strafeVelocity = right.clone().multiplyScalar(strafeDir * strafeSpeed);
-        
-        // Relative to the local planet, plus the fading push of a station departure
-        const combinedIdeal = idealVelocity.add(strafeVelocity).add(this.frameVelocity);
-        if (this.departureTime > 0) {
-          combinedIdeal.addScaledVector(this.departureVelocity, this.departureTime / DEPARTURE_TIME);
-        }
-        
-        this.velocity.lerp(combinedIdeal, delta * 3.5);
-      } else {
-        // Flight Assist OFF
-        if (Math.abs(this.throttle) > 0.01 || this.boosting) {
-          const push = this.boosting ? 9 : this.throttle;
-          const force = forward.clone().multiplyScalar(push * this.acceleration * (0.45 + 0.55 * this.systems.engine) * delta);
-          this.velocity.add(force);
-        }
-        
-        let strafeDir = 0;
-        if (controls.keys.strafeLeft) strafeDir = -1;
-        if (controls.keys.strafeRight) strafeDir = 1;
-        if (strafeDir !== 0) {
-          const force = right.clone().multiplyScalar(strafeDir * this.acceleration * 0.4 * delta);
-          this.velocity.add(force);
-        }
-
-        // Under Newtonian, gravity slingshots can exceed normal speed limits!
-        const currentSpeed = this.velocity.length();
-        const limitSpeed = (this.gravityFieldActive ? limit * 2.5 : limit) * (this.boosting ? BOOST_SPEED : 1);
-        if (currentSpeed > limitSpeed) {
-          this.velocity.setLength(limitSpeed);
-        }
-      }
-    }
+    this.thrustUse.set(0, 0, 0);
+    this.limiterActive = false;
+    if (!this.autopilotActive) this.fireThrusters(delta);
 
     this.position.add(this.velocity.clone().multiplyScalar(delta));
     this.mesh.position.copy(this.position);
+  }
+
+  // What each thruster group can push, in units/s²
+  thrusterPower() {
+    const engine = this.acceleration * (0.45 + 0.55 * this.systems.engine);
+    return {
+      main: engine * (this.boosting ? BOOST_THRUST : 1),
+      retro: engine * RETRO_SHARE,
+      rcs: engine * RCS_SHARE,
+    };
+  }
+
+  // The stabilizer's speed limiter (stabilizer off): above this the computer brakes on its own
+  limiterSpeed() {
+    return this.speedLimit() * (this.boosting ? BOOST_SPEED : 1) * LIMITER_MARGIN;
+  }
+
+  // Thrust for this frame. Every change of velocity goes through an engine with a limit; nothing glides into place.
+  // Stabilizer on: the computer wants a velocity (throttle along the nose, Q / E sideways, relative to the local
+  // planet) and fires main engine, nose thrusters and manoeuvring jets, each within what it can, to get there.
+  // Stabilizer off: the pilot's throttle is raw thrust, the ship keeps whatever velocity it has, gravity included.
+  fireThrusters(delta) {
+    const q = this.quaternion;
+    const fwd = _f.set(0, 0, -1).applyQuaternion(q);
+    const right = _r.set(1, 0, 0).applyQuaternion(q);
+    const up = _u.set(0, 1, 0).applyQuaternion(q);
+    const power = this.thrusterPower();
+    const limit = this.speedLimit();
+    const strafe = (controls.keys.strafeRight ? 1 : 0) - (controls.keys.strafeLeft ? 1 : 0);
+    const use = this.thrustUse;
+
+    if (this.flightAssist) {
+      const targetSpeed = this.boosting ? limit * BOOST_SPEED : this.throttle * limit;
+      // Wanted velocity relative to the local planet, plus the fading push of a station departure
+      const want = _e.copy(fwd).multiplyScalar(targetSpeed).addScaledVector(right, strafe * limit * 0.4);
+      if (this.departureTime > 0) want.addScaledVector(this.departureVelocity, this.departureTime / DEPARTURE_TIME);
+      want.add(this.frameVelocity).sub(this.velocity);
+      // Per axis no more than that axis' thrusters give in this frame; a small error is closed exactly
+      const ef = want.dot(fwd), er = want.dot(right), eu = want.dot(up);
+      const df = THREE.MathUtils.clamp(ef, -power.retro * delta, power.main * delta);
+      const dr = THREE.MathUtils.clamp(er, -power.rcs * delta, power.rcs * delta);
+      const du = THREE.MathUtils.clamp(eu, -power.rcs * delta, power.rcs * delta);
+      this.velocity.addScaledVector(fwd, df).addScaledVector(right, dr).addScaledVector(up, du);
+      const step = Math.max(delta, 1e-4);
+      use.set(dr / (power.rcs * step), du / (power.rcs * step), df >= 0 ? df / (power.main * step) : df / (power.retro * step));
+      return;
+    }
+
+    // Stabilizer off: raw thrust
+    const push = this.boosting ? 1 : this.throttle;
+    if (push > 0.01) {
+      this.velocity.addScaledVector(fwd, power.main * push * delta);
+      use.z = push;
+    } else if (push < -0.01) {
+      // Reverse runs the nose thrusters, full power at the bottom of the throttle (-35 %)
+      const back = Math.min(1, -push / 0.35);
+      this.velocity.addScaledVector(fwd, -power.retro * back * delta);
+      use.z = -back;
+    }
+    if (strafe !== 0) {
+      this.velocity.addScaledVector(right, strafe * power.rcs * delta);
+      use.x = strafe;
+    }
+
+    // The speed limiter: above the limit the computer brakes against the drift with the nose thrusters' strength,
+    // so a burst of afterburner fades back instead of snapping off
+    const rel = _w.copy(this.velocity).sub(this.frameVelocity);
+    const excess = rel.length() - this.limiterSpeed();
+    if (excess > 0) {
+      const brake = Math.min(excess, power.retro * delta);
+      this.velocity.addScaledVector(rel.normalize(), -brake);
+      this.limiterActive = true;
+    }
+  }
+
+  // Manoeuvring jets made visible and audible: short cold-gas puffs from the hull where they fire, a soft hiss
+  // through the frame. Only for the jets, not the main engine, which has its own plume.
+  emitRcs(delta) {
+    const fx = this.game && this.game.fx;
+    if (!fx || this.isWarping || this.isDocked || this.inAtmosphere) return;
+    const use = this.thrustUse;
+    const box = this.jetBox;
+    const t = this.rcsTimers;
+    let loudest = 0;
+
+    // Seen from the pilot's seat the nose jets fire right in front of the glass: there they stay small and faint
+    const near = this.cameraMode === 'cockpit' ? 0.45 : 1;
+    const puff = (lx, ly, lz, dx, dy, dz, strength) => {
+      const pos = _e.set(lx, ly, lz).applyQuaternion(this.quaternion).add(this.position);
+      const vel = _w.set(dx, dy, dz).applyQuaternion(this.quaternion).multiplyScalar(3 + strength * 3).add(this.velocity);
+      fx.puff(pos, { color: 0xdfe7f2, hdr: (0.2 + strength * 0.2) * near, from: 0.03, to: (0.12 + strength * 0.14) * (0.6 + 0.4 * near), life: 0.15 + strength * 0.08, vel });
+    };
+    const nose = box.min.z * 0.82, tail = box.max.z * 0.82;
+    const side = Math.max(box.max.x, -box.min.x) * 0.85;
+    const top = box.max.y * 0.8, bottom = box.min.y * 0.8;
+
+    // Sideways: the jets on the opposite flank fire, at nose and tail together
+    const ax = Math.abs(use.x);
+    t.x -= delta;
+    if (ax > 0.12 && t.x <= 0) {
+      t.x = RCS_PUFF_EVERY;
+      const s = -Math.sign(use.x);
+      puff(s * side, 0, nose, s, 0, 0, ax);
+      puff(s * side, 0, tail, s, 0, 0, ax);
+      loudest = Math.max(loudest, ax);
+    }
+    // Up / down
+    const ay = Math.abs(use.y);
+    t.y -= delta;
+    if (ay > 0.12 && t.y <= 0) {
+      t.y = RCS_PUFF_EVERY;
+      const s = -Math.sign(use.y);
+      const h = s > 0 ? top : bottom;
+      puff(0, h, nose, 0, s, 0, ay);
+      puff(0, h, tail, 0, s, 0, ay);
+      loudest = Math.max(loudest, ay);
+    }
+    // Braking: the nose thrusters blow forward
+    t.z -= delta;
+    if (use.z < -0.12 && t.z <= 0) {
+      t.z = RCS_PUFF_EVERY;
+      const az = -use.z;
+      puff(side * 0.55, 0, nose, 0.25, 0, -1, az);
+      puff(-side * 0.55, 0, nose, -0.25, 0, -1, az);
+      loudest = Math.max(loudest, az);
+    }
+    // Turning: pairs at nose and tail fire against each other
+    t.rot -= delta;
+    if (this.rotJets > 0.15 && t.rot <= 0) {
+      t.rot = RCS_PUFF_EVERY * 1.4;
+      const yawSide = Math.sign(this.lastTurn.yaw) || 1;
+      puff(yawSide * side, 0, nose, yawSide, 0, 0, this.rotJets * 0.7);
+      puff(-yawSide * side, 0, tail, -yawSide, 0, 0, this.rotJets * 0.7);
+      loudest = Math.max(loudest, this.rotJets * 0.6);
+    }
+
+    this.rcsSoundTimer -= delta;
+    if (loudest > 0 && this.rcsSoundTimer <= 0) {
+      this.rcsSoundTimer = 0.11 + Math.random() * 0.06;
+      const pan = THREE.MathUtils.clamp(-use.x * 0.5, -0.6, 0.6);
+      sfx.rcs(loudest, pan);
+    }
   }
 
   emitParticles() {

@@ -272,6 +272,15 @@ class SFX {
     this.tone(t + 0.17, 'square', 170, 160, 0.2, 0.08);
   }
 
+  // A pulse of the manoeuvring jets, heard through the hull: a dull knock of the valve and a short cold-gas hiss
+  rcs(level = 1, pan = 0) {
+    if (!this.ready) return;
+    const t = a.now;
+    const l = 0.35 + 0.65 * Math.min(1, level);
+    this.burst(t, 'white', 'bandpass', 2400 + Math.random() * 1200, 0.8, 0.07 + Math.random() * 0.03, 0.035 * l, { pan, reverb: 0.04, attack: 0.004 });
+    this.tone(t, 'sine', 140 + Math.random() * 30, 60, 0.07, 0.05 * l, { pan, reverb: 0.02 });
+  }
+
   dockClamp() {
     if (!this.ready) return;
     const t = a.now;

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // Visual effects with pooled resources, so a big dogfight allocates nothing per shot:
 // fireball sprites, debris chunks, sparks, wireframe shield flashes, engine trails and the dust that makes speed visible.
 
-const SPRITES = 140;
+const SPRITES = 200; // explosions and glows, plus the ships' manoeuvring-jet puffs
 const DEBRIS = 180;
 const SPARKS = 900;
 const FLASHES = 14;

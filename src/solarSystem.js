@@ -506,6 +506,8 @@ void main() {
 `;
 
 const _off = new THREE.Vector3();
+const STATION_SIN_I = Math.sin(THREE.MathUtils.degToRad(10));
+const STATION_COS_I = Math.cos(THREE.MathUtils.degToRad(10));
 const _vel = new THREE.Vector3();
 const _tint = new THREE.Color();
 
@@ -723,7 +725,7 @@ export class SolarSystem {
   }
 
   // The body whose gravity field holds a point: the nearest one within reach (a moon before its planet)
-  frameBodyAt(pos, reach = 4) {
+  frameBodyAt(pos, reach = 5) {
     let best = null;
     let bestDist = Infinity;
     this.planets.forEach((p) => {
@@ -858,8 +860,10 @@ export class SolarSystem {
         security: def.security,
         orbitRadius,
         orbitAngle: def.planetIndex === 0 ? def.angle : (i * 1.7) % (Math.PI * 2),
-        // Stations in the belt hold still; the others circle their planet slowly enough to catch up with and dock
-        orbitVelocity: def.planetIndex === 0 ? 0 : 4.0,
+        // Stations in the belt hold still; the others fly a true circular orbit: the speed the body's gravity
+        // asks for at that height (v = sqrt(GM / r)), so a ship matching it falls along beside the station
+        orbitVelocity: def.planetIndex === 0 ? 0 : Math.sqrt((parent.data.gravity * parent.radius * parent.radius) / orbitRadius),
+        velocity: new THREE.Vector3(),
         hidden: !!def.hidden,
       };
       visual.group.visible = !def.hidden;
@@ -1266,10 +1270,18 @@ export class SolarSystem {
       if (!parentPlanet) return;
       const r = st.orbitRadius;
       if (delta > 0 && st.orbitVelocity) st.orbitAngle += (st.orbitVelocity / r) * delta;
+      // Orbiting stations go round prograde, like their planets, on a circle tipped 10° out of the plane
       const offsetPos = st.planetIndex === 0
         ? new THREE.Vector3(r * Math.cos(st.orbitAngle), 0, r * Math.sin(st.orbitAngle))
-        : new THREE.Vector3(r * Math.cos(st.orbitAngle), r * 0.18 * Math.sin(st.orbitAngle), r * Math.sin(st.orbitAngle));
+        : new THREE.Vector3(r * Math.cos(st.orbitAngle), -r * STATION_SIN_I * Math.sin(st.orbitAngle), -r * STATION_COS_I * Math.sin(st.orbitAngle));
+      _off.copy(st.mesh.position);
       st.mesh.position.copy(st.planetIndex === 0 ? offsetPos : parentPlanet.group.position.clone().add(offsetPos));
+      if (delta > 0) st.velocity.subVectors(st.mesh.position, _off).divideScalar(delta);
+      else if (parentPlanet.velocity && st.orbitVelocity) {
+        // A jump in the angle (spawn placement): the analytic velocity instead of a difference
+        st.velocity.set(-Math.sin(st.orbitAngle), -STATION_SIN_I * Math.cos(st.orbitAngle), -STATION_COS_I * Math.cos(st.orbitAngle))
+          .multiplyScalar(st.orbitVelocity).add(parentPlanet.velocity);
+      }
       if (delta > 0) st.visual.animate(delta);
     });
     if (shipPos) this.stationLights.update(this.stations, shipPos);

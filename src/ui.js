@@ -581,7 +581,7 @@ export class UI {
 
     // 1. Autopilot button updates
     if (ship.autopilotActive) {
-      this.autopilotStatus.innerText = ship.isHolding() ? "AUTOPILOT: HALTEN" : "AUTOPILOT: REISE";
+      this.autopilotStatus.innerText = ship.planetHold ? "AUTOPILOT: ORBIT" : ship.isHolding() ? "AUTOPILOT: HALTEN" : "AUTOPILOT: REISE";
       this.autopilotStatus.className = "autopilot-status engaged";
       this.btnAutopilot.className = "metal-btn autopilot-btn active";
     } else {
@@ -628,7 +628,8 @@ export class UI {
     }
 
     // 4. Set Speed & Actual Speed meters
-    const currentSpeed = ship.isWarping ? ship.velocity.length() : ship.isHolding() ? 0 : ship.velocity.clone().sub(ship.frameVelocity).length();
+    // Holding with a station reads 0 (relative to it); in a parking orbit the orbital speed over the planet shows
+    const currentSpeed = ship.isWarping ? ship.velocity.length() : ship.stationHold ? 0 : ship.velocity.clone().sub(ship.frameVelocity).length();
     const setSpeedPercent = Math.round(ship.throttle * 100);
     this.setSpeedBar.style.height = `${Math.abs(setSpeedPercent)}%`;
     this.setSpeedBar.classList.toggle('reverse', setSpeedPercent < 0); // red column for reverse thrust
@@ -720,7 +721,9 @@ export class UI {
       this.gravityAlert.classList.toggle('hidden', surface.warning !== 'pull-up');
     } else {
       this.gravityAlertText.textContent = touchingAtmosphere ? 'MINDESTHÖHE' : 'SCHWEREFELD';
-      this.gravityAlert.classList.toggle('hidden', !(touchingAtmosphere || (external && ship.gravityFieldActive)));
+      // Only a real danger: the free-fall path ends on the ground (an orbit is no reason for an alarm)
+      const falling = ship.gravityFieldActive && this.game.trajectory && this.game.trajectory.impact;
+      this.gravityAlert.classList.toggle('hidden', !(touchingAtmosphere || (external && falling)));
     }
     this.updateAnnunciator(ship);
     this.updateAltimeter(ship, solarSystem);

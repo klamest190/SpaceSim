@@ -10,6 +10,10 @@ const LABELS_NEAR = 5;
 const v = new THREE.Vector3();
 const camSpace = new THREE.Vector3();
 const inv = new THREE.Matrix4();
+const rel = new THREE.Vector3();
+const camFwd = new THREE.Vector3();
+const VEL_MIN = 0.6;                                // below this the ship is as good as at rest: no marker
+const VEL_CENTRE = Math.cos(THREE.MathUtils.degToRad(1.5)); // on the crosshair: the marker gives way to it
 
 const fmtDist = (d) => {
   const km = d * 100000;
@@ -42,6 +46,10 @@ export class CombatHUD {
     for (let i = 0; i < 8; i++) this.edgeArrows.push({ el: el('div', 'edge-arrow hidden', layer), shown: false });
 
     this.pip = el('div', 'lead-pip hidden', layer);
+    // Flight path marker: where the ship is really going (relative to the local planet), the ring with wings;
+    // when it drifts backwards the crossed ring shows where it is coming from
+    this.vel = el('div', 'vel-marker hidden', layer, '<i></i>');
+    this.velShown = false;
     this.lock = el('div', 'lock-diamond hidden', layer);
     this.lockFill = el('div', 'lock-fill', this.lock);
     this.waypoint = el('div', 'waypoint-marker hidden', layer);
@@ -155,6 +163,10 @@ export class CombatHUD {
       this.updateContacts(ship, camera, npcs);
       this.updatePip(ship, camera);
       this.updateWaypoint(ship, camera, missions);
+      this.updateVelocity(ship, camera);
+    } else if (this.velShown) {
+      this.vel.classList.add('hidden');
+      this.velShown = false;
     }
 
     // Fading things
@@ -232,6 +244,33 @@ export class CombatHUD {
         a.el.classList.add('hidden');
         a.shown = false;
       }
+    }
+  }
+
+  updateVelocity(ship, camera) {
+    let show = false;
+    const cruising = ship.autopilotActive && !ship.isHolding();
+    if (!ship.isWarping && !cruising && !ship.stationHold) {
+      rel.copy(ship.velocity).sub(ship.frameVelocity);
+      const speed = rel.length();
+      if (speed > VEL_MIN) {
+        rel.divideScalar(speed);
+        camera.getWorldDirection(camFwd);
+        const along = rel.dot(camFwd);
+        const retro = along < 0;
+        if (Math.abs(along) < VEL_CENTRE) {
+          const p = this.project(rel.multiplyScalar(retro ? -800 : 800).add(camera.position), camera);
+          if (this.onScreen(p, -10)) {
+            this.vel.style.transform = `translate(${p.x.toFixed(0)}px, ${p.y.toFixed(0)}px)`;
+            this.vel.classList.toggle('retro', retro);
+            show = true;
+          }
+        }
+      }
+    }
+    if (show !== this.velShown) {
+      this.vel.classList.toggle('hidden', !show);
+      this.velShown = show;
     }
   }
 

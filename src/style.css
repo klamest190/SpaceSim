@@ -2659,6 +2659,67 @@ button:focus-visible {
   opacity: 0.85;
 }
 
+/* Flight path marker: a small ring with wings and a fin, phosphor green like the nav screens */
+.vel-marker {
+  position: absolute;
+  left: -8px;
+  top: -8px;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  --vc: #8dffb0;
+}
+
+.vel-marker::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--vc);
+  border-radius: 50%;
+  box-shadow: 0 0 5px rgba(141, 255, 176, 0.55);
+}
+
+/* Wings left and right, the fin on top */
+.vel-marker::after {
+  content: '';
+  position: absolute;
+  left: -9px;
+  right: -9px;
+  top: 7px;
+  height: 1.5px;
+  background: linear-gradient(90deg, var(--vc) 0 8px, transparent 8px calc(100% - 8px), var(--vc) calc(100% - 8px));
+  filter: drop-shadow(0 0 3px rgba(141, 255, 176, 0.6));
+}
+
+.vel-marker i {
+  position: absolute;
+  left: 7px;
+  top: -7px;
+  width: 1.5px;
+  height: 7px;
+  background: var(--vc);
+}
+
+/* Drifting backwards: the marker of where the ship comes from, a crossed ring in amber */
+.vel-marker.retro {
+  --vc: #ffb000;
+}
+
+.vel-marker.retro::after {
+  left: 2px;
+  right: 2px;
+  top: 7px;
+  background: var(--vc);
+  transform: rotate(45deg);
+}
+
+.vel-marker.retro i {
+  left: 7px;
+  top: 2px;
+  height: 12px;
+  transform: rotate(45deg);
+}
+
 .lead-pip {
   position: absolute;
   left: -9px;

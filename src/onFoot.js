@@ -754,7 +754,7 @@ export class OnFoot {
       throttle: cruising ? 0.95 : Math.min(1, Math.abs(ship.throttle)),
       target: target ? (target.name ? displayName(target.name).toUpperCase() : 'WEGPUNKT') : null,
       targetDist: tpos ? formatDist(tpos.distanceTo(ship.position)) : null,
-      autopilot: ship.autopilotActive ? (ship.isHolding() ? 'HÄLT POSITION' : 'FLIEGT ZIEL AN') : 'AUS',
+      autopilot: ship.autopilotActive ? (ship.planetHold ? 'PARKORBIT' : ship.isHolding() ? 'HÄLT POSITION' : 'FLIEGT ZIEL AN') : 'AUS',
       autopilotOn: ship.autopilotActive,
       assist: ship.flightAssist,
       contacts,
