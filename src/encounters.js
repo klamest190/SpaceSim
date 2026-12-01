@@ -71,9 +71,10 @@ export class Encounters {
     const { ship, law } = this.game;
     const power = ship.powerLevel();
     const ranked = Math.min(1, law.points / 110);
-    let budget = 1.5 + power * 7 + ranked * 4 + this.danger() * 2.5 + extraBudget;
+    const d = difficultyOf(this.game);
+    let budget = (1.5 + power * 7 + ranked * 4 + this.danger() * 2.5 + extraBudget) * (d.wingBudget || 1);
     const comp = [];
-    while (budget >= 1 && comp.length < 6) {
+    while (budget >= 1 && comp.length < (d.wingMax || 6)) {
       if (budget >= 7 && Math.random() < 0.35 && !comp.includes('brute')) {
         comp.push('brute');
         budget -= 5;

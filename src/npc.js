@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { difficultyOf } from './difficulty';
 import { SHIP_TYPES, GOOD_KEYS } from './world';
 import { ShipVisual } from './npcModels';
 import { flightFloor } from './solarSystem';
@@ -18,6 +19,7 @@ const v1 = new THREE.Vector3();
 const v2 = new THREE.Vector3();
 const v3 = new THREE.Vector3();
 const q1 = new THREE.Quaternion();
+const HOLD_RANGE = 550; // where waiting attackers circle
 const identity = new THREE.Quaternion();
 
 const PIRATE_NAMES = ['Rotauge', 'Knochen', 'Mutter Asche', 'Schiefer', 'Rabenaas', 'Kupfer', 'Stummer Jon', 'Die Zecke', 'Halbmond', 'Glut', 'Sense', 'Vipernzahn', 'Lumpen-Kai', 'Krätze'];
@@ -41,13 +43,18 @@ export class NPC {
     this.level = opts.level || 1;
     this.name = opts.name || makeName(typeKey, spec, this.faction);
     this.radius = spec.radius;
-    this.maxHull = this.hull = spec.hull * this.level;
-    this.maxShield = this.shield = spec.shield * this.level;
+    // On the easy setting pirates and turncoats are softer and shoot worse
+    const diff = difficultyOf(game);
+    const soft = this.faction === 'pirate' || this.faction === 'rogue';
+    const tough = soft ? diff.enemyHull || 1 : 1;
+    this.maxHull = this.hull = spec.hull * this.level * tough;
+    this.maxShield = this.shield = spec.shield * this.level * tough;
     this.guns = spec.guns;
     this.turn = spec.turn;
     this.maxSpeed = spec.speed * (1 + (this.level - 1) * 0.15);
     this.accel = spec.accel;
-    this.skill = Math.min(0.95, spec.skill + (this.level - 1) * 0.12);
+    this.skill = Math.min(0.95, spec.skill + (this.level - 1) * 0.12) * (soft ? diff.enemySkill || 1 : 1);
+    this.holdBack = false;   // waiting its turn while others press the attack (difficulty maxAttackers)
     this.missiles = opts.missiles !== undefined ? opts.missiles : spec.missiles || 0;
     this.bounty = opts.bounty !== undefined ? opts.bounty : Math.round(spec.bounty * this.level);
     this.loot = spec.loot;
@@ -170,6 +177,7 @@ export class NPC {
         const next = this.findHostile();
         if (next && next !== this.target) this.target = next;
       }
+      this.holdBack = this.target === this.game.ship && this.waitsItsTurn();
       // Aim wanders a bit between shots; worse pilots wander further
       const wander = (1 - this.skill) * 0.028;
       this.aimError.set((Math.random() - 0.5) * wander, (Math.random() - 0.5) * wander, (Math.random() - 0.5) * wander);
@@ -311,11 +319,35 @@ export class NPC {
     this.game.fx.feedTrail(this.trail, trailFrom, dt);
   }
 
+  // Too many on the player at once (easy setting): only the closest few attack, the rest wait their turn
+  waitsItsTurn() {
+    const max = difficultyOf(this.game).maxAttackers;
+    if (!max) return false;
+    const ship = this.game.ship;
+    const d = this.pos.distanceToSquared(ship.position);
+    let closer = 0;
+    for (const n of this.game.npcs.ships) {
+      if (n === this || !n.alive || !n.guns || n.mode !== 'attack' || n.target !== ship) continue;
+      if (n.pos.distanceToSquared(ship.position) < d) closer++;
+    }
+    return closer >= max;
+  }
+
   doAttack(dt) {
     const target = this.target;
     if (!target || !target.alive) {
       this.thinkTimer = 0;
       this.fly(dt, this.forward(v3).clone(), 0.5);
+      return;
+    }
+    if (this.holdBack && !this.spec.immobile) {
+      // Circle at a distance, guns quiet, until it is this one's turn
+      const away = new THREE.Vector3().subVectors(this.pos, target.pos);
+      const dist = away.length();
+      away.normalize();
+      const around = new THREE.Vector3().crossVectors(away, UP).normalize();
+      const desired = dist < HOLD_RANGE ? away.addScaledVector(around, 0.6).normalize() : around.addScaledVector(away, (dist - HOLD_RANGE * 1.3) / -HOLD_RANGE).normalize();
+      this.fly(dt, desired, 0.6);
       return;
     }
     const toTarget = new THREE.Vector3().subVectors(target.pos, this.pos);

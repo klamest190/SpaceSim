@@ -600,7 +600,7 @@ export class UI {
     this.boostBar.style.width = `${Math.round(ship.boost)}%`;
     this.boostBar.classList.toggle('burning', ship.boosting);
     this.fuelVal.textContent = Math.round(ship.fuel);
-    this.missileVal.textContent = ship.missiles;
+    this.missileVal.textContent = difficultyOf(this.game).infiniteMissiles ? '∞' : ship.missiles;
     this.flareVal.textContent = ship.flares;
     const hullPct = Math.max(0, Math.round((ship.hull / ship.maxHull) * 100));
     this.hullVal.textContent = `${hullPct}%`;

@@ -624,7 +624,7 @@ export class Spaceship {
   updateLock(delta) {
     const t = this.targetObject;
     let tracking = false;
-    if (t && t.kind === 'npc' && t.alive && this.missiles > 0 && !this.autopilotActive && !this.inAtmosphere) {
+    if (t && t.kind === 'npc' && t.alive && this.hasMissile() && !this.autopilotActive && !this.inAtmosphere) {
       const to = t.pos.clone().sub(this.position);
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.quaternion);
       tracking = to.length() < this.sensorRange * 0.45 && forward.angleTo(to) < 0.45;
@@ -660,17 +660,22 @@ export class Spaceship {
     }
   }
 
+  // A missile on the rack? On the easy setting there always is
+  hasMissile() {
+    return this.missiles > 0 || !!(this.game && difficultyOf(this.game).infiniteMissiles);
+  }
+
   // Right mouse button (or V): a missile drops off the next wing pylon. Locked on, it goes for the target;
   // without a lock its seeker picks up whatever hostile is ahead once the motor lights.
   launchMissile() {
     if (this.inAtmosphere) return this.weaponsSafed();
     const now = performance.now();
-    if (this.missiles <= 0 || this.autopilotActive || this.isWarping || !this.alive || now - (this.lastLaunch || 0) < 450) {
+    if (!this.hasMissile() || this.autopilotActive || this.isWarping || !this.alive || now - (this.lastLaunch || 0) < 450) {
       sfx.denied();
       return;
     }
     this.lastLaunch = now;
-    this.missiles--;
+    if (!difficultyOf(this.game).infiniteMissiles) this.missiles--;
     this.pylon = this.pylon === 1 ? -1 : 1;
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.quaternion);
     const down = new THREE.Vector3(0, -1, 0).applyQuaternion(this.quaternion);

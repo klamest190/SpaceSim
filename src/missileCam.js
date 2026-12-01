@@ -1,9 +1,13 @@
 import * as THREE from 'three';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 // Missile camera: while your missile flies, the target VDU shows what its seeker sees, in green phosphor,
 // with the countdown to impact, until the picture tears and the signal is lost.
 // The view is rendered into the part of the main canvas that the VDU itself covers, then copied into the
 // VDU's own canvas in the same frame and tinted there, so nothing extra is ever visible on screen.
+// The scene goes into a half-float buffer first, exactly like the main view's, then through an output pass
+// (tone mapping, sRGB) onto that patch of canvas. Rendering it straight onto the canvas needed a second shader
+// variant of every material in sight, and compiling those froze the game for a second or two at the first missile.
 
 const LOST_TIME = 0.9;
 
@@ -18,6 +22,9 @@ export class MissileCam {
     this.lastQuat = new THREE.Quaternion();
     this.container = document.querySelector('.target-screen-container');
     this.canvas = document.getElementById('target-wireframe-canvas');
+    this.target = null;
+    this.output = new OutputPass();
+    this.output.renderToScreen = true;
   }
 
   follow(missile) {
@@ -75,11 +82,22 @@ export class MissileCam {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     solarSystem.updateView(this.camera);
+    // Into its own buffer, like the main view ...
+    const pr = renderer.getPixelRatio();
+    const bw = Math.max(1, Math.round(w * pr)), bh = Math.max(1, Math.round(h * pr));
+    if (!this.target) this.target = new THREE.WebGLRenderTarget(bw, bh, { type: THREE.HalfFloatType });
+    else if (this.target.width !== bw || this.target.height !== bh) this.target.setSize(bw, bh);
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.target);
+    renderer.render(scene, this.camera);
+    // ... then tone mapped onto the patch of canvas behind the VDU
+    renderer.setRenderTarget(null);
     renderer.setScissorTest(true);
     renderer.setViewport(x, y, w, h);
     renderer.setScissor(x, y, w, h);
-    renderer.render(scene, this.camera);
+    this.output.render(renderer, null, this.target);
     renderer.setScissorTest(false);
+    renderer.setRenderTarget(before);
     renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
 
     this.copyToVdu(rect, m);
