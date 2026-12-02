@@ -217,11 +217,11 @@ function bakeSky(renderer) {
   return target.texture;
 }
 
-export function createSkySphere(renderer) {
+export function createSkySphere(renderer, baked = null) {
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(100000, 96, 48),
     new THREE.ShaderMaterial({
-      uniforms: { uSky: { value: bakeSky(renderer) }, uGain: { value: 1 } },
+      uniforms: { uSky: { value: baked || bakeSky(renderer) }, uGain: { value: 1 } },
       vertexShader: SKY_VERTEX,
       fragmentShader: SKY_FRAGMENT,
       side: THREE.BackSide,

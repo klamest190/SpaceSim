@@ -400,7 +400,7 @@ export const SUN_SIZE = 45;
 const SUN_INTENSITY = 2.6;
 
 // Average colour of each body's sunlit face, for the light it reflects onto nearby ships
-const FILL_TINT = {
+export const FILL_TINT = {
   Mercury: 0x9a948c, Venus: 0xe0c89a, Earth: 0x8fb0e0, Mars: 0xc07850,
   Jupiter: 0xd8c0a0, Saturn: 0xe0d0a8, Uranus: 0xa8e0e8, Neptune: 0x6f8fe8,
   Moon: 0x9c9a94, Io: 0xd8c070, Europa: 0xd8d0c0, Titan: 0xd09040,
@@ -476,7 +476,7 @@ function starColor(kelvin, out) {
 // The zodiacal light: sunlight scattered by the dust between the planets, a faint warm cone along the ecliptic
 // that brightens towards the Sun, with the gegenschein as a dim patch straight opposite it. Only dark-adapted
 // eyes see it, like the Milky Way.
-const ZODIACAL_VERTEX = /* glsl */ `
+export const ZODIACAL_VERTEX = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 varying vec3 vDir;
@@ -486,7 +486,7 @@ void main() {
   #include <logdepthbuf_vertex>
 }
 `;
-const ZODIACAL_FRAGMENT = /* glsl */ `
+export const ZODIACAL_FRAGMENT = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 uniform vec3 uSunDir;
 uniform float uGain;
@@ -561,6 +561,15 @@ export class SolarSystem {
     this.setupSolarSystem();
     this.setupAsteroidBelt();
     this.setupSpaceStations();
+  }
+
+  // Direction to the Sun from a point, and its distance in AU (the realistic mode puts its own answers here)
+  sunDirFrom(pos, out = new THREE.Vector3()) {
+    return out.copy(pos).negate().normalize();
+  }
+
+  sunDistanceAU(pos) {
+    return pos.length() / 1496;
   }
 
   // How much the law reaches a point: full next to a secure station, fading with distance

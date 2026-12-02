@@ -1,0 +1,1125 @@
+import * as THREE from 'three';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { PlanetBody } from './planets';
+import { PLANET_DATA, MOON_DATA, SolarSystem, FILL_TINT, ZODIACAL_VERTEX, ZODIACAL_FRAGMENT } from './solarSystem';
+import { createSkySphere, equatorialToGame } from './sky';
+import { planetPosition, daysSinceJ2000, dateFromDays, AU as GAME_AU } from './ephemeris';
+import { Plumes, PLUME_SETS } from './moons';
+import { EyeAdaptation } from './exposure';
+import { EnvProbe } from './envProbe';
+import { displayName } from './names';
+import { controls } from './controls';
+import { spaceAudio } from './audio';
+import { music } from './music';
+import { units, formatSpeed } from './units';
+
+// The realistic mode: the career's own ship (cockpit, instruments, lasers, missiles, walking through it, all of it)
+// in the real solar system, 1:1. No stations, no other ships, no pirates, no missions: the Sun, the eight planets and
+// their great moons at their true sizes and true distances, where they stand today, turning at their true rates.
+// No orbit lines or other drawn guides in space. Only the light is kept kind: the Sun stays a readable disc with a
+// modest glow and never dazzles.
+//
+// How it fits together: the game (main.js, started with { real: true }) runs as always, but its own solar system is
+// switched off and moved out of the way. The ship flies in the game's world as before, at its usual scale
+// (1 unit = 10 m); every frame its movement there is added to its true position here, measured from the body it
+// moves with. This module draws the true solar system first, from a camera that follows the game's camera, and the
+// game draws the ship, the cockpit and its shots over it. The ship is lit by the true Sun and the nearest body.
+// Long distances: X flies the ship to the target (the target can be chosen with T, R, Pos1 or the list on the left).
+//
+// Started from the start screen with ?modus=real; the career's save is never read or written.
+
+const KM = 100;                          // kilometres per unit here: Earth's radius is 63.7 units, an AU 1.5 million
+const AU_KM = 149597870.7;
+const C_KM_S = 299792.458;
+const TO_REAL = AU_KM / KM / GAME_AU;    // ephemeris.js works in the career's units (1 unit = 100.000 km)
+const EARTH_MOON_MASS = 81.3006;         // Earth's mass over the Moon's: Earth sits off the barycentre by 1/82.3 of the way
+const SKY_SCALE = 10000;                 // the star sphere pushed out past Neptune (its meshes are 1e5 units)
+const DEG = Math.PI / 180;
+const LOCAL_M = 10;                      // metres per unit of the ship's own world (as in the career)
+const L2R = LOCAL_M / 1000 / KM;         // ship-world units -> units here
+// The Sun's glare in the eye, kept to a third of the career's: a small bright disc with a soft halo, never a
+// starburst over half the screen
+const GLARE_KEEP = 0.3;
+const ARRIVE_SUN_ANGLE = 40 * DEG;       // a flight ends this far round from the line to the Sun: a lit gibbous
+const AIM_TURN = 3 * DEG;                // as in the career: the nose must turn this far before aiming picks a target
+const AIM_CONE = 10 * DEG;
+const RECENTER = 20000;
+// The cruise drive: at true distances the ship's own 640 m/s would take a week to the Moon. Its movement counts for
+// more the higher it is over the nearest surface: at full thrust it covers about a fifth of that height per second,
+// so it crosses any gap in seconds and slows by itself on the way in; close to the ground it flies at its own speed.
+const CRUISE_SHARE = 0.2;                // share of the height covered per second at the ship's full cruising speed
+const CRUISE_REF = 64;                   // the ship's full speed in its own world (units/s, 640 m/s)                  // ship-world units from its origin before a long flight starts it afresh
+
+// Orientation and turning of the bodies (IAU): north pole on the sky (right ascension, declination, degrees),
+// prime meridian at J2000 (w0, degrees) and the sidereal day in hours (negative: turns backwards). H: absolute
+// magnitude, for how bright a body looks as a point of light. kind: how it is described.
+const BODY_INFO = {
+  Sun: { pole: [286.13, 63.87], w0: 84.176, rot: 609.12, kind: 'Stern (G2V)' },
+  Mercury: { pole: [281.01, 61.42], w0: 329.548, rot: 1407.51, H: -0.6, kind: 'Gesteinsplanet' },
+  Venus: { pole: [272.76, 67.16], w0: 160.2, rot: -5832.6, H: -4.47, kind: 'Gesteinsplanet' },
+  Earth: { pole: [0, 90], w0: 190.147, rot: 23.9344696, H: -3.99, kind: 'Gesteinsplanet' },
+  Mars: { pole: [317.68, 52.89], w0: 176.63, rot: 24.6229, H: -1.52, kind: 'Gesteinsplanet' },
+  Jupiter: { pole: [268.06, 64.5], w0: 284.95, rot: 9.925, H: -9.4, kind: 'Gasriese' },
+  Saturn: { pole: [40.59, 83.54], w0: 38.9, rot: 10.656, H: -8.88, kind: 'Gasriese' },
+  Uranus: { pole: [257.31, -15.18], w0: 203.81, rot: -17.24, H: -7.19, kind: 'Eisriese' },
+  Neptune: { pole: [299.36, 43.46], w0: 253.18, rot: 16.11, H: -6.87, kind: 'Eisriese' },
+};
+
+// The moons: semi-major axis (km) and orbital period (days). L0: mean longitude at J2000 (degrees, ecliptic) where
+// known (the Galilean moons, after Lieske); the rest start at a fixed but not true point of their orbit.
+// incl: orbit tipped against the planet's equator (Triton circles backwards, 157°). The Moon is computed apart.
+const MOON_ORBITS = {
+  Moon: { a: 384400, P: 27.321661, H: 0.21 },
+  Io: { a: 421700, P: 1.769138, L0: 106.07719, H: -1.68 },
+  Europa: { a: 671034, P: 3.551181, L0: 175.73161, H: -1.41 },
+  Ganymede: { a: 1070412, P: 7.154553, L0: 120.55883, H: -2.09 },
+  Callisto: { a: 1882709, P: 16.689017, L0: 84.44459, H: -1.05 },
+  Titan: { a: 1221870, P: 15.945421, phase: 1.3, H: -1.28 },
+  Enceladus: { a: 237948, P: 1.370218, phase: 4.1, H: 2.1 },
+  Triton: { a: 354759, P: 5.876854, phase: 2.6, incl: 157, H: -1.24 },
+};
+
+// Time lapse steps: simulated seconds per real second
+const RATES = [
+  [0, 'angehalten'], [1, 'Echtzeit'], [10, '10-fach'], [60, '1 min/s'], [600, '10 min/s'], [3600, '1 h/s'],
+  [21600, '6 h/s'], [86400, '1 Tag/s'], [604800, '1 Woche/s'], [2629800, '1 Monat/s'], [31557600, '1 Jahr/s'],
+];
+const REALTIME = 1;
+
+// Planets and moons as points of light while their disc is smaller than a pixel or two
+const POINT_VERTEX = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec3 aColor;
+attribute float aSize;
+uniform float uPx;
+varying vec3 vCol;
+varying float vSize;
+void main() {
+  vCol = aColor;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_PointSize = aSize * uPx;
+  vSize = gl_PointSize;
+  #include <logdepthbuf_vertex>
+}
+`;
+const POINT_FRAGMENT = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+varying vec3 vCol;
+varying float vSize;
+void main() {
+  #include <logdepthbuf_fragment>
+  if (vSize < 0.5 || dot(vCol, vCol) < 1e-8) discard;
+  vec2 d = gl_PointCoord - 0.5;
+  float r2 = dot(d, d) * 4.0;
+  if (r2 > 1.0) discard;
+  float a = mix(1.0, exp(-r2 * 2.5), smoothstep(2.0, 4.5, vSize));
+  gl_FragColor = vec4(vCol * a, 1.0);
+}
+`;
+
+const _v = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _m = new THREE.Matrix4();
+const _Y = new THREE.Vector3(0, 1, 0);
+const _up = new THREE.Vector3();
+
+// A rotation whose x axis is X and whose y axis is Y (both unit, at right angles)
+function basisQuat(X, Y, out = new THREE.Quaternion()) {
+  const Z = _w.crossVectors(X, Y).normalize();
+  return out.setFromRotationMatrix(_m.makeBasis(X, Y, Z));
+}
+
+// Ecliptic longitude / latitude (radians) and distance to game axes, as ephemeris.js maps them
+function eclipticToGame(lon, lat, r, out) {
+  const x = r * Math.cos(lat) * Math.cos(lon);
+  const y = r * Math.cos(lat) * Math.sin(lon);
+  const z = r * Math.sin(lat);
+  return out.set(x, z, -y);
+}
+
+// The Moon seen from Earth's centre (low-precision lunar theory of the Astronomical Almanac, good to a few tenths
+// of a degree): its phase, its height above the ecliptic and its distance all come out right. Units of this mode.
+function moonGeocentric(days, out) {
+  const T = days / 36525;
+  const s = (a, b) => Math.sin((a + b * T) * DEG);
+  const c = (a, b) => Math.cos((a + b * T) * DEG);
+  const lon = 218.32 + 481267.881 * T + 6.29 * s(135.0, 477198.87) - 1.27 * s(259.3, -413335.36)
+    + 0.66 * s(235.7, 890534.22) + 0.21 * s(269.9, 954397.74) - 0.19 * s(357.5, 35999.05) - 0.11 * s(186.5, 966404.03);
+  const lat = 5.13 * s(93.3, 483202.02) + 0.28 * s(228.2, 960400.89) - 0.28 * s(318.3, 6003.15) - 0.17 * s(217.6, -407332.21);
+  const par = 0.9508 + 0.0518 * c(135.0, 477198.87) + 0.0095 * c(259.3, -413335.36) + 0.0078 * c(235.7, 890534.22)
+    + 0.0028 * c(269.9, 954397.74);
+  const r = 6378.14 / Math.sin(par * DEG) / KM;
+  return eclipticToGame(lon * DEG, lat * DEG, r, out);
+}
+
+// The Moon's orbit plane on a date: 5.145° to the ecliptic, its node sliding backwards once in 18.6 years
+function moonOrbitPole(days, out) {
+  const node = (125.04452 - 0.0529538083 * days) * DEG;
+  const i = 5.145 * DEG;
+  return out.set(Math.sin(i) * Math.sin(node), Math.cos(i), Math.sin(i) * Math.cos(node));
+}
+
+function fmtNum(n, digits = 0) {
+  return n.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+// A distance in km, readable at every scale
+function fmtDist(km) {
+  if (km < 10) return `${fmtNum(km * 1000)} m`;
+  if (km < 1e6) return `${fmtNum(km)} km`;
+  if (km < 0.05 * AU_KM) return `${fmtNum(km / 1e6, 2)} Mio. km`;
+  return `${fmtNum(km / AU_KM, km < 10 * AU_KM ? 3 : 2)} AE`;
+}
+
+function fmtLightTime(km) {
+  const s = km / C_KM_S;
+  if (s < 1) return `${fmtNum(s * 1000)} ms`;
+  if (s < 60) return `${fmtNum(s, 1)} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+  return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+}
+
+function fmtDuration(days) {
+  const d = Math.abs(days);
+  if (d < 2) return `${fmtNum(d * 24, 1)} h`;
+  if (d < 800) return `${fmtNum(d, 1)} Tage`;
+  return `${fmtNum(d / 365.25, 1)} Jahre`;
+}
+
+function fmtAngle(rad) {
+  const deg = rad / DEG;
+  if (deg >= 1) return `${fmtNum(deg, 2)}°`;
+  if (deg * 60 >= 1) return `${fmtNum(deg * 60, 1)}′`;
+  return `${fmtNum(deg * 3600, 1)}″`;
+}
+
+export class RealSim {
+  constructor(game) {
+    this.game = game;
+    this.renderer = game.renderer;
+    // What the shared helpers (eye adaptation, glare, sky, environment probe) expect of "the game" and of "the
+    // solar system": this object is both, for the true solar system
+    this.solarSystem = this;
+    this.surface = null;
+    this.simRunning = false;
+    this.sunVisibility = 1;
+    this.sunPower = game.solarSystem.sunLight.intensity;
+
+    this.days = daysSinceJ2000();
+    this.rateIndex = REALTIME;
+    this.offset = new THREE.Vector3();   // the ship's true position relative to the body it moves with (JS doubles)
+    this.shipPos = new THREE.Vector3();  // and in this mode's coordinates (the Sun at the origin)
+    this.lastLocal = new THREE.Vector3();
+    this.toSun = new THREE.Vector3(1, 0, 0);
+    this.frame = null;
+    this.target = null;
+    this.goto = null;
+    this.showLabels = true;
+    this.time = 0;
+    this.driveMult = 1;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.002, 2e10);
+    this.buildSky();
+    this.buildBodies();
+    this.buildPoints();
+    this.envProbe = new EnvProbe(this.renderer, this, this.sunPower);
+    this.eyes = new EyeAdaptation(this);
+    this.buildHud();
+    this.bindKeys();
+    this.updateBodies();
+  }
+
+  // ----- setup ---------------------------------------------------------------------------------
+
+  buildSky() {
+    // The same real sky as in the career (its baked map reused): Milky Way, every naked-eye star where it is, the
+    // zodiacal light
+    this.skyGroup = new THREE.Group();
+    this.scene.add(this.skyGroup);
+    const skySphere = createSkySphere(this.renderer, this.game.solarSystem.skyTexture);
+    this.skyTexture = skySphere.material.uniforms.uSky.value;
+    this.skyGroup.add(skySphere);
+    this.createStarfield();
+    this.createGalaxies();
+    this.zodiacal = new THREE.Mesh(
+      new THREE.SphereGeometry(100000, 48, 24),
+      new THREE.ShaderMaterial({
+        uniforms: { uSunDir: { value: new THREE.Vector3(1, 0, 0) }, uGain: { value: 1 }, uDust: { value: 1 } },
+        vertexShader: ZODIACAL_VERTEX,
+        fragmentShader: ZODIACAL_FRAGMENT,
+        side: THREE.BackSide,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    this.zodiacal.renderOrder = -6;
+    this.zodiacal.frustumCulled = false;
+    this.skyGroup.add(this.zodiacal);
+    this.skyGroup.scale.setScalar(SKY_SCALE);
+    this.skyAdapt = 1;
+    this.skyThrough = 1;
+  }
+
+  buildBodies() {
+    this.planets = [];
+    const career = this.game.solarSystem.planets;
+    const add = (src, seed, parent) => {
+      const data = { ...src, radius: src.realRadius / KM };
+      // The career's body of the same name lends its baked maps: drawn here at its true size
+      const twin = career.find((p) => p.name === src.name);
+      const body = new PlanetBody(this.renderer, data, seed, twin ? twin.body : null);
+      this.scene.add(body.group);
+      const info = BODY_INFO[src.name] || {};
+      const p = {
+        name: src.name,
+        data,
+        body,
+        group: body.group,
+        mesh: body.mesh,
+        radius: data.radius,
+        parent: parent || null,
+        info,
+        orbit: MOON_ORBITS[src.name] || null,
+        plane: new THREE.Quaternion(),
+        H: info.H ?? (MOON_ORBITS[src.name] ? MOON_ORBITS[src.name].H : 0),
+      };
+      // Stand-in for the game's targeting and instruments: the same body, placed in the ship's own world
+      p.proxy = { name: src.name, data, body, group: new THREE.Object3D(), radius: data.radius / L2R, parent: null, real: p };
+      if (info.pole) {
+        // True axis: the pole where it points on the sky, the prime meridian measured from the equator's node
+        const pole = equatorialToGame(info.pole[0], info.pole[1]);
+        const node = equatorialToGame(info.pole[0] + 90, 0);
+        basisQuat(node, pole, body.tilt.quaternion);
+      }
+      this.planets.push(p);
+      if (parent) (parent.moons = parent.moons || []).push(p);
+      return p;
+    };
+    PLANET_DATA.forEach((d, i) => add(d, i * 17.0));
+    MOON_DATA.forEach((d, k) => add(d, 300 + k * 23.0, this.planets.find((p) => p.name === d.parent)));
+    this.planets.forEach((p) => { if (p.parent) p.proxy.parent = p.parent.proxy; });
+    this.sun = this.planets[0];
+    this.earth = this.planets.find((p) => p.name === 'Earth');
+    this.moon = this.planets.find((p) => p.name === 'Moon');
+
+    // Orbit planes of the moons: their planet's equator (Triton tipped over, so it circles backwards)
+    this.planets.forEach((m) => {
+      if (!m.parent || m === this.moon) return;
+      m.plane.copy(m.parent.body.tilt.quaternion);
+      if (m.orbit.incl) m.plane.multiply(_q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), m.orbit.incl * DEG));
+    });
+
+    // Who can eclipse whom, as in the career: moons darken their planet, the planet and sister moons a moon
+    this.planets.forEach((p) => {
+      if (p === this.sun) return;
+      p.casters = p.parent ? [p.parent, ...p.parent.moons.filter((m) => m !== p)] : (p.moons || []);
+    });
+
+    this.plumes = [];
+    this.planets.forEach((p) => {
+      if (PLUME_SETS[p.name]) this.plumes.push({ moon: p, plumes: new Plumes(p.body, PLUME_SETS[p.name]) });
+    });
+  }
+
+  buildPoints() {
+    const n = this.planets.length;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(n), 1));
+    this.points = new THREE.Points(geo, new THREE.ShaderMaterial({
+      uniforms: { uPx: { value: this.renderer.getPixelRatio() } },
+      vertexShader: POINT_VERTEX,
+      fragmentShader: POINT_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 5;
+    this.scene.add(this.points);
+  }
+
+  // Into the game: its own world off, this one drawn behind the ship, the flight started over Earth
+  start() {
+    const g = this.game;
+    g.real = this;
+    this.hideCareerWorld();
+    units.kmPerUnit = LOCAL_M / 1000;
+    units.kmsPerUnit = LOCAL_M / 1000;
+
+    // The true solar system first, then the game's scene (ship, cockpit, shots) over it with fresh depth
+    this.pass = new RenderPass(this.scene, this.camera);
+    g.composer.insertPass(this.pass, 0);
+    g.renderPass.clear = false;
+    g.renderPass.clearDepth = true;
+
+    // Reflections on the hull from the true surroundings; the Sun from where it really is
+    g.scene.environment = this.envProbe.texture;
+    const ss = g.solarSystem;
+    ss.sunDirFrom = (pos, out = new THREE.Vector3()) => out.copy(this.toSun);
+    ss.sunDistanceAU = () => this.shipPos.length() * KM / AU_KM;
+
+    // A fresh ship, full racks; nothing of the career is loaded or saved
+    const ship = g.ship;
+    ship.fuel = ship.maxFuel;
+    ship.missiles = ship.maxMissiles;
+    ship.flares = ship.maxFlares;
+    ship.fullRepair();
+
+    const ui = g.ui;
+    ui.startScreen.classList.add('hidden');
+    ui.hud.classList.remove('hidden');
+    spaceAudio.init();
+    spaceAudio.setMute(g.settings.sound === false);
+    // Browsers start sound only after a click
+    const wake = () => { if (spaceAudio.ctx && spaceAudio.ctx.state === 'suspended') spaceAudio.ctx.resume(); };
+    window.addEventListener('pointerdown', wake);
+    window.addEventListener('keydown', wake);
+    this.placeStart();
+    g.simRunning = true;
+    controls.start(document.getElementById('space-canvas'));
+    music.start();
+    ui.updateHUDStats();
+    // The HUD's name markers: the true bodies instead of the career's
+    ui.passiveMarkers.forEach((pm) => pm.element.remove());
+    ui.passiveMarkers = [];
+    this.orderedBodies().forEach((p) => ui.createMarkerElement(p.proxy, 'planet'));
+
+    // The pause menu: no new career from here, and a way back to it
+    const newGame = document.getElementById('new-game-btn');
+    if (newGame) newGame.classList.add('hidden');
+    const actions = document.querySelector('#pause-screen .pause-actions');
+    if (actions) {
+      const back = document.createElement('button');
+      back.className = 'metal-btn';
+      back.textContent = 'Zur Karriere';
+      back.addEventListener('click', () => { window.location.href = window.location.pathname; });
+      actions.insertBefore(back, actions.firstChild);
+    }
+  }
+
+  // The career's planets, stations, rocks, comets and sky: hidden and far out of reach of the ship's gravity,
+  // collisions and sensors (its update is not run in this mode, so they stay there)
+  hideCareerWorld() {
+    const ss = this.game.solarSystem;
+    ss.skyGroup.visible = false;
+    ss.planets.forEach((p, i) => {
+      p.group.visible = false;
+      p.group.position.set(4e9, 4e9 + i * 1e8, 0);
+      p.currentPos.copy(p.group.position);
+      p.velocity = new THREE.Vector3();
+    });
+    ss.stations.forEach((st) => {
+      st.mesh.visible = false;
+      st.hidden = true;
+      st.mesh.position.set(-4e9, 4e9, 0);
+      if (st.velocity) st.velocity.set(0, 0, 0);
+    });
+    if (ss.asteroidGroup) {
+      ss.asteroidGroup.visible = false;
+      ss.asteroidGroup.position.set(0, -4e9, 0);
+    }
+    if (ss.comets) {
+      ss.comets.list.forEach((c) => {
+        [c.mesh, c.glow, c.ion, c.dust].forEach((o) => { if (o) o.visible = false; });
+        c.mesh.position.set(0, 4e9, -4e9);
+      });
+    }
+  }
+
+  // The ship at rest at the height of the geostationary ring over Earth's day side, nose on Earth
+  placeStart() {
+    const g = this.game;
+    const ship = g.ship;
+    this.goto = null;
+    ship.realCruise = false;
+    const toSun = _v.copy(this.earth.group.position).negate().normalize();
+    const dir = toSun.clone().applyAxisAngle(_Y, 70 * DEG).addScaledVector(_Y, 0.25).normalize();
+    this.frame = this.earth;
+    this.offset.copy(dir).multiplyScalar(42164 / KM);
+    this.shipPos.copy(this.earth.group.position).add(this.offset);
+    ship.position.set(0, 0, 0);
+    ship.velocity.set(0, 0, 0);
+    ship.throttle = 0;
+    ship.quaternion.setFromRotationMatrix(_m.lookAt(this.shipPos, this.earth.group.position, _Y));
+    ship.mesh.position.copy(ship.position);
+    ship.mesh.quaternion.copy(ship.quaternion);
+    this.lastLocal.copy(ship.position);
+    this.updateProxies();
+    this.selectTarget(this.earth, false);
+  }
+
+  // ----- where everything is -------------------------------------------------------------------
+
+  updateBodies() {
+    const days = this.days;
+    const wall = this.time;
+    this.planets.forEach((p) => {
+      if (p === this.sun || p.parent) return;
+      planetPosition(p.name, days, p.group.position).multiplyScalar(TO_REAL);
+    });
+    // Earth and Moon: the ephemeris gives their common centre of mass; Earth sits 4.700 km off it, opposite the Moon
+    const moonOff = moonGeocentric(days, _v);
+    this.earth.group.position.addScaledVector(moonOff, -1 / (EARTH_MOON_MASS + 1));
+    this.moon.group.position.copy(this.earth.group.position).add(moonOff);
+    const pole = moonOrbitPole(days, new THREE.Vector3());
+    const node = new THREE.Vector3(0, 1, 0).cross(pole).normalize();
+    basisQuat(node, pole, this.moon.plane);
+
+    this.planets.forEach((m) => {
+      if (!m.parent || m === this.moon) return;
+      const o = m.orbit;
+      let angle;
+      if (o.L0 !== undefined) {
+        // A mean longitude on the ecliptic: the point of the orbit plane closest to that direction
+        const L = (o.L0 + (360 / o.P) * days) * DEG;
+        _v.set(Math.cos(L), 0, -Math.sin(L)).applyQuaternion(_q.copy(m.plane).invert());
+        angle = Math.atan2(-_v.z, _v.x);
+      } else {
+        angle = o.phase + (2 * Math.PI * days) / o.P;
+      }
+      const r = o.a / KM;
+      _v.set(r * Math.cos(angle), 0, -r * Math.sin(angle)).applyQuaternion(m.plane);
+      m.group.position.copy(m.parent.group.position).add(_v);
+    });
+
+    // Turning: planets by their sidereal day from the prime meridian, moons keep one face to their planet
+    this.planets.forEach((p) => {
+      const body = p.body;
+      body.uniforms.uTime.value = wall;
+      if (p.parent) {
+        body.tilt.quaternion.copy(p.plane);
+        _v.copy(p.group.position).sub(p.parent.group.position).applyQuaternion(_q.copy(p.plane).invert());
+        body.mesh.rotation.y = Math.atan2(-_v.z, _v.x) + Math.PI;
+        return;
+      }
+      const info = p.info;
+      const W = (info.w0 + (360 * 24 * days) / info.rot) % 360;
+      body.mesh.rotation.y = W * DEG;
+      if (body.clouds) {
+        // The clouds drift a little against the ground
+        body.clouds.rotation.y = body.mesh.rotation.y + ((days * 0.12) % (2 * Math.PI));
+        body.uniforms.uCloudShift.value = body.mesh.rotation.y - body.clouds.rotation.y;
+      }
+    });
+  }
+
+  // The bodies in the ship's world, for the game's target display, reticle and aiming
+  updateProxies() {
+    const local = this.game.ship.position;
+    this.planets.forEach((p) => {
+      p.proxy.group.position.copy(p.group.position).sub(this.shipPos).divideScalar(L2R).add(local);
+    });
+  }
+
+  setFrame(body) {
+    if (this.frame === body) return;
+    this.frame = body;
+    this.offset.copy(this.shipPos).sub(body.group.position);
+  }
+
+  // The body the ship moves with: the one whose neighbourhood it is in (a moon before its planet), else the Sun
+  pickFrame() {
+    let best = this.sun;
+    let bestScore = Infinity;
+    this.planets.forEach((p) => {
+      if (p === this.sun) return;
+      const d = p.group.position.distanceTo(this.shipPos) / p.radius;
+      // A planet's reach scales with its size; stay with the current body a little longer (no flicker at the edge)
+      const reach = (p.parent ? 120 : 400) * (p === this.frame ? 1.15 : 1);
+      if (d < reach && d < bestScore) {
+        best = p;
+        bestScore = d;
+      }
+    });
+    this.setFrame(best);
+  }
+
+  nearestSurface(pos = this.shipPos) {
+    let best = null;
+    let alt = Infinity;
+    this.planets.forEach((p) => {
+      const h = p.group.position.distanceTo(pos) - p.radius;
+      if (h < alt) { alt = h; best = p; }
+    });
+    return { body: best, alt };
+  }
+
+  // Never into a body: the ship stops a few kilometres above the ground (the Sun: above its photosphere)
+  keepClear() {
+    this.planets.forEach((p) => {
+      const rel = _w.copy(this.shipPos).sub(p.group.position);
+      const min = p === this.sun ? p.radius * 1.02 : p.radius * 1.0004 + 0.004;
+      const d = rel.length();
+      if (d < min) {
+        rel.multiplyScalar(min / Math.max(d, 1e-9));
+        this.shipPos.copy(p.group.position).add(rel);
+        this.offset.copy(this.shipPos).sub(this.frame.group.position);
+        // Like touching down on a cushion: the ship's own speed into the ground is taken away
+        const ship = this.game.ship;
+        const n = rel.normalize();
+        const into = ship.velocity.dot(n);
+        if (into < 0) ship.velocity.addScaledVector(n, -into);
+      }
+    });
+  }
+
+  // ----- long flights (X) ----------------------------------------------------------------------
+
+  flyToTarget() {
+    const g = this.game;
+    if (!g.flying()) return;
+    if (this.goto) {
+      this.endGoto('Flug abgebrochen');
+      return;
+    }
+    if (!this.target) {
+      g.hud.toast('Erst ein Ziel wählen: T, R oder die Liste links', 'info');
+      return;
+    }
+    this.startGoto(this.target);
+  }
+
+  startGoto(t) {
+    const g = this.game;
+    const ship = g.ship;
+    this.selectTarget(t, false);
+    const from = this.shipPos.clone().sub(t.group.position);
+    const dist = from.length();
+    const endDist = t.radius * (t === this.sun ? 8 : t.data.rings ? 4.2 : 3.2);
+    // Arrive on the day side, a little round from the line to the Sun (on the side we come from), so the body
+    // shows as a broad lit gibbous with its terminator in view
+    const endDir = from.clone().normalize();
+    if (t !== this.sun) {
+      const toSun = t.group.position.clone().negate().normalize();
+      const side = from.clone().projectOnPlane(toSun);
+      if (side.lengthSq() < 1e-8 * from.lengthSq()) side.crossVectors(toSun, _Y);
+      side.normalize();
+      endDir.copy(toSun).multiplyScalar(Math.cos(ARRIVE_SUN_ANGLE)).addScaledVector(side, Math.sin(ARRIVE_SUN_ANGLE)).normalize();
+    }
+    // Far from the ship's own origin, start its world afresh (the camera keeps its place beside the ship)
+    if (ship.position.length() > RECENTER) {
+      const shift = ship.position.clone();
+      ship.position.sub(shift);
+      ship.mesh.position.copy(ship.position);
+      g.camera.position.sub(shift);
+      this.lastLocal.copy(ship.position);
+    }
+    this.goto = {
+      target: t,
+      t: 0,
+      dur: THREE.MathUtils.clamp(3 + Math.log10(Math.max(dist / endDist, 1)) * 1.1, 3, 10),
+      fromDir: from.clone().normalize(),
+      toDir: endDir,
+      fromLog: Math.log(Math.max(dist, 1e-6)),
+      toLog: Math.log(endDist),
+      fromQuat: ship.quaternion.clone(),
+    };
+    this.setFrame(t);
+    ship.velocity.set(0, 0, 0);
+    ship.throttle = 0;
+    ship.realCruise = true;
+    g.hud.toast(`Flug zu ${displayName(t.name)} · [X] abbrechen`, 'info');
+  }
+
+  endGoto(message) {
+    this.goto = null;
+    this.game.ship.realCruise = false;
+    if (message) this.game.hud.toast(message, 'info');
+  }
+
+  // Before the ship's own update: on a long flight it holds still in its world and turns its nose to the target;
+  // a touch of the throttle or the afterburner takes over again
+  beforeShip() {
+    const g = this.game;
+    const ship = g.ship;
+    if (!this.goto) return;
+    const k = controls.keys;
+    if (k.throttleUp || k.throttleDown || k.boost || ship.isDestroyed) {
+      this.endGoto('Flug abgebrochen: Handsteuerung');
+      return;
+    }
+    ship.velocity.set(0, 0, 0);
+    ship.throttle = 0;
+    ship.rotationSpeed.pitch = 0;
+    ship.rotationSpeed.yaw = 0;
+    ship.rotationSpeed.roll = 0;
+    const up = _up.set(0, 1, 0).applyQuaternion(ship.quaternion);
+    const look = _q.setFromRotationMatrix(_m.lookAt(this.shipPos, this.goto.target.group.position, up));
+    ship.quaternion.slerpQuaternions(this.goto.fromQuat, look, THREE.MathUtils.smoothstep(this.goto.t, 0, 0.3));
+    ship.mesh.quaternion.copy(ship.quaternion);
+  }
+
+  flyGoto(dt) {
+    const g = this.goto;
+    g.t = Math.min(1, g.t + dt / g.dur);
+    const k = g.t * g.t * g.t * (g.t * (g.t * 6 - 15) + 10); // smootherstep
+    const r = Math.exp(THREE.MathUtils.lerp(g.fromLog, g.toLog, k));
+    // The direction turns along the great circle between start and end
+    const ang = g.fromDir.angleTo(g.toDir);
+    const dir = _v.copy(g.fromDir);
+    if (ang > 1e-5) {
+      const axis = _w.crossVectors(g.fromDir, g.toDir);
+      if (axis.lengthSq() < 1e-12) axis.set(0, 1, 0);
+      dir.applyAxisAngle(axis.normalize(), ang * k);
+    }
+    this.offset.copy(dir).multiplyScalar(r);
+    if (g.t >= 1) this.endGoto(`${displayName(g.target.name)} erreicht`);
+  }
+
+  // ----- targets -------------------------------------------------------------------------------
+
+  selectTarget(t, announce = true) {
+    if (!t) return;
+    this.target = t;
+    this.game.setTarget(t.proxy);
+    if (announce) this.game.hud.toast(`Ziel: ${displayName(t.name)} · [X] Hinfliegen`, 'info');
+  }
+
+  selectByName(name) {
+    this.selectTarget(this.planets.find((p) => p.name === name));
+  }
+
+  shipForward(out = new THREE.Vector3()) {
+    return out.set(0, 0, -1).applyQuaternion(this.game.ship.quaternion);
+  }
+
+  // T: the bodies ordered by how close they are to the crosshair, one after the other
+  cycleTarget() {
+    const fwd = this.shipForward();
+    const list = this.planets.slice().sort((a, b) => this.dirTo(b).dot(fwd) - this.dirTo(a).dot(fwd));
+    const i = list.indexOf(this.target);
+    this.selectTarget(i < 0 ? list[0] : list[(i + 1) % list.length]);
+  }
+
+  dirTo(p, out = new THREE.Vector3()) {
+    return out.copy(p.group.position).sub(this.shipPos).normalize();
+  }
+
+  // The body under the crosshair: the nearest to its line within the cone, or a disc that covers it
+  bodyUnderCrosshair(fwd) {
+    let best = null;
+    let bestDot = Math.cos(AIM_CONE);
+    let nearest = Infinity;
+    let onDisc = null;
+    this.planets.forEach((p) => {
+      const to = _w.copy(p.group.position).sub(this.shipPos);
+      const along = to.dot(fwd);
+      const dist = to.length();
+      const dot = along / dist;
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = p;
+      }
+      if (along > 0 && to.lengthSq() - along * along < p.radius * p.radius && along < nearest) {
+        nearest = along;
+        onDisc = p;
+      }
+    });
+    return onDisc || best;
+  }
+
+  targetUnderCrosshair(announce) {
+    const t = this.bodyUnderCrosshair(this.shipForward());
+    if (t) this.selectTarget(t, announce);
+    return !!t;
+  }
+
+  // As in the career: turning the nose onto a body makes it the target
+  updateAimedTarget() {
+    const g = this.game;
+    if (this.goto || g.ship.isDestroyed) return;
+    const fwd = this.shipForward();
+    if (!g.aimReference) g.aimReference = fwd.clone();
+    if (fwd.angleTo(g.aimReference) < AIM_TURN) return;
+    const aimed = this.bodyUnderCrosshair(fwd);
+    if (!aimed || aimed === this.target) return;
+    if (this.target && fwd.angleTo(this.dirTo(this.target)) < AIM_CONE) return;
+    this.selectTarget(aimed, false);
+  }
+
+  // How much the ship's movement counts for out here (see CRUISE_SHARE); the speed readouts show the true speed
+  updateDrive() {
+    const { alt } = this.nearestSurface();
+    const altM = Math.max(0, alt) * KM * 1000;
+    this.driveMult = Math.max(1, (altM * CRUISE_SHARE) / (CRUISE_REF * LOCAL_M));
+    units.speedMult = this.driveMult;
+  }
+
+  altimeterText() {
+    const { body, alt } = this.nearestSurface();
+    if (!body || alt > body.radius * 60) return null;
+    return `${fmtDist(Math.max(0, alt) * KM)} über ${displayName(body.name)}`;
+  }
+
+  // ----- each frame ----------------------------------------------------------------------------
+
+  // After the game has moved the ship and its camera: carry the move over into the true solar system, follow the
+  // camera, light the ship, draw
+  sync(delta, frameTime) {
+    const g = this.game;
+    const ship = g.ship;
+    this.time += frameTime;
+    if (delta > 0) this.days += (delta * RATES[this.rateIndex][0]) / 86400;
+    this.updateBodies();
+
+    if (this.goto) {
+      if (delta > 0) this.flyGoto(delta);
+    } else {
+      this.offset.addScaledVector(_v.copy(ship.position).sub(this.lastLocal), L2R * this.driveMult);
+    }
+    this.lastLocal.copy(ship.position);
+    this.shipPos.copy(this.frame.group.position).add(this.offset);
+    this.updateDrive();
+    if (!this.goto) this.pickFrame();
+    this.keepClear();
+    this.toSun.copy(this.shipPos).negate().normalize();
+
+    this.syncCamera();
+    this.updateProxies();
+    this.lightShip();
+    this.updateView(frameTime);
+    this.updateHud(frameTime);
+  }
+
+  syncCamera() {
+    const gc = this.game.camera;
+    gc.updateMatrixWorld();
+    gc.getWorldPosition(_v);
+    gc.getWorldQuaternion(this.camera.quaternion);
+    this.camera.position.copy(_v).sub(this.game.ship.position).multiplyScalar(L2R).add(this.shipPos);
+    let dirty = false;
+    if (this.camera.fov !== gc.fov || this.camera.aspect !== gc.aspect) {
+      this.camera.fov = gc.fov;
+      this.camera.aspect = gc.aspect;
+      dirty = true;
+    }
+    // Near plane in step with the height, so close to the ground nothing clips and far out depth stays precise
+    const { alt } = this.nearestSurface(this.camera.position);
+    const near = THREE.MathUtils.clamp(alt * 0.05, 0.0005, 50);
+    if (Math.abs(near - this.camera.near) / this.camera.near > 0.2) {
+      this.camera.near = near;
+      dirty = true;
+    }
+    if (dirty) this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+  }
+
+  // The game's lights for the ship, cockpit and interior: the true Sun (gone in a shadow) and the nearest day side
+  lightShip() {
+    const g = this.game;
+    const ss = g.solarSystem;
+    const local = g.ship.position;
+    const vis = this.sunVisibilityAt(this.shipPos);
+    ss.sunVisibility = vis;
+    ss.sunLight.position.copy(local).addScaledVector(this.toSun, 1000);
+    ss.sunLight.target.position.copy(local);
+    ss.sunLight.intensity = this.sunPower * vis;
+
+    let best = null;
+    let strength = 0;
+    this.planets.forEach((p) => {
+      if (p === this.sun) return;
+      const d = p.group.position.distanceTo(this.shipPos);
+      const k = Math.min(1, (p.radius / Math.max(d, p.radius)) ** 2);
+      if (k > strength) { best = p; strength = k; }
+    });
+    const fill = ss.fillLight;
+    if (!best || strength < 0.02) {
+      fill.intensity = 0;
+      return;
+    }
+    const up = _v.copy(this.shipPos).sub(best.group.position).normalize();
+    const toSun = _w.copy(best.group.position).negate().normalize();
+    const day = THREE.MathUtils.clamp(0.5 + 0.5 * up.dot(toSun), 0, 1);
+    fill.color.set(FILL_TINT[best.name] || 0xb0b8c8);
+    fill.intensity = this.sunPower * 1.15 * 0.3 * strength * day;
+    fill.position.copy(local).addScaledVector(up, -1000);
+    fill.target.position.copy(local);
+  }
+
+  updateView(frameTime) {
+    const cam = this.camera.position;
+    this.skyGroup.position.copy(cam);
+    const zu = this.zodiacal.material.uniforms;
+    const sunDist = Math.max(cam.length(), 1);
+    zu.uSunDir.value.copy(cam).multiplyScalar(-1 / sunDist);
+    zu.uDust.value = THREE.MathUtils.clamp((AU_KM / KM) / sunDist, 0.25, 1.6);
+    this.sunVisibility = this.sunVisibilityAt(cam);
+    const corona = this.sun.body.corona;
+    if (corona) corona.material.opacity = THREE.MathUtils.lerp(1, 0.25, this.sunVisibility);
+
+    // Eclipse casters and planetshine, as in the career
+    this.planets.forEach((p) => {
+      if (!p.casters) return;
+      if (p.parent) this.updatePlanetshine(p);
+      const slots = p.body.uniforms.uCasters.value;
+      for (let i = 0; i < slots.length; i++) {
+        const c = p.casters[i];
+        if (c) slots[i].set(c.group.position.x - p.group.position.x, c.group.position.y - p.group.position.y, c.group.position.z - p.group.position.z, c.radius);
+        else slots[i].set(0, 0, 0, 0);
+      }
+    });
+    this.planets.forEach((p) => p.body.updateView(this.camera));
+    this.plumes.forEach(({ moon, plumes }) => plumes.update(this.camera, this.time, this.renderer, this.sunVisibilityAt(moon.group.position, moon)));
+
+    this.updatePoints();
+    this.envProbe.update(frameTime, this.shipPos);
+    this.eyes.update(frameTime);
+  }
+
+  // The game's glare pass, fed with the true Sun; behind the canopy its dust and scratches catch it
+  updateGlare() {
+    const g = this.game;
+    const glare = g.glare;
+    glare.update(this);
+    glare.pass.uniforms.uStrength.value *= GLARE_KEEP;
+    const seated = g.simRunning && g.ship.cameraMode === 'cockpit' && !g.onFoot.active && !(g.photo && g.photo.active);
+    glare.pass.uniforms.uDirt.value = seated ? 1 : 0;
+  }
+
+  // Bodies too small to show a disc shine as points, as bright as they really are (magnitude from distance,
+  // phase and size), on the scale the stars use
+  updatePoints() {
+    const cam = this.camera.position;
+    const geo = this.points.geometry;
+    const pos = geo.attributes.position.array;
+    const col = geo.attributes.aColor.array;
+    const size = geo.attributes.aSize.array;
+    this.points.position.copy(cam);
+    const pxPerRad = window.innerHeight / (2 * Math.tan((this.camera.fov / 2) * DEG));
+    const gain = THREE.MathUtils.clamp(this.skyAdapt, 0.45, 1.3);
+    const c = new THREE.Color();
+    this.planets.forEach((p, i) => {
+      _v.copy(p.group.position).sub(cam);
+      const d = _v.length();
+      pos.set([_v.x, _v.y, _v.z], i * 3);
+      const discPx = (2 * p.radius / Math.max(d, p.radius)) * pxPerRad;
+      const fade = 1 - THREE.MathUtils.smoothstep(discPx, 1.5, 4);
+      if (fade <= 0) {
+        col.set([0, 0, 0], i * 3);
+        size[i] = 0;
+        return;
+      }
+      let lum;
+      let sz;
+      if (p === this.sun) {
+        // From the outer planets the Sun is a dazzling star, but kept to a modest point
+        lum = 1.15;
+        sz = 6;
+        c.setRGB(1, 0.96, 0.9);
+      } else {
+        const r = p.group.position.length() * KM / AU_KM;
+        const delta = d * KM / AU_KM;
+        const alpha = Math.acos(THREE.MathUtils.clamp(_w.copy(p.group.position).normalize().dot(_v.normalize()), -1, 1));
+        const phase = Math.max(1e-4, (Math.sin(alpha) + (Math.PI - alpha) * Math.cos(alpha)) / Math.PI);
+        const mag = p.H + 5 * Math.log10(Math.max(r * delta, 1e-9)) - 2.5 * Math.log10(phase);
+        const flux = Math.pow(10, -0.4 * (mag - 1));
+        lum = Math.min(3, 0.9 * Math.sqrt(flux)) * gain;
+        sz = THREE.MathUtils.clamp(1.2 + 2.6 * Math.pow(flux, 0.35), 1.2, 8);
+        c.set(FILL_TINT[p.name] || 0xdddddd);
+        const vis = this.sunVisibilityAt(p.group.position, p);
+        lum *= 0.05 + 0.95 * vis;
+      }
+      lum *= fade;
+      col.set([c.r * lum, c.g * lum, c.b * lum], i * 3);
+      size[i] = sz;
+    });
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.aColor.needsUpdate = true;
+    geo.attributes.aSize.needsUpdate = true;
+  }
+
+  // ----- keys of this mode (the ship's own keys stay the career's) -----------------------------
+
+  bindKeys() {
+    window.addEventListener('keydown', (e) => {
+      const g = this.game;
+      if (!g.simRunning || g.paused || e.repeat) return;
+      switch (e.code) {
+        case 'Comma': this.setRate(this.rateIndex - 1); break;
+        case 'Period': this.setRate(this.rateIndex + 1); break;
+        case 'Digit0': case 'Numpad0':
+          this.days = daysSinceJ2000();
+          this.rateIndex = REALTIME;
+          g.hud.toast('Jetzt, in Echtzeit', 'info');
+          break;
+        case 'Digit5': case 'Numpad5':
+          this.showLabels = !this.showLabels;
+          g.hud.toast(`Namen im All ${this.showLabels ? 'an' : 'aus'}`, 'info');
+          break;
+        default:
+      }
+    });
+  }
+
+  setRate(i) {
+    this.rateIndex = THREE.MathUtils.clamp(i, 0, RATES.length - 1);
+    this.game.hud.toast(`Zeitraffer: ${RATES[this.rateIndex][1]}`, 'info');
+  }
+
+  // Sun, then each planet followed by its moons
+  orderedBodies() {
+    const out = [];
+    this.planets.forEach((p) => {
+      if (p.parent) return;
+      out.push(p);
+      (p.moons || []).slice().sort((a, b) => a.orbit.a - b.orbit.a).forEach((m) => out.push(m));
+    });
+    return out;
+  }
+
+  // ----- HUD -----------------------------------------------------------------------------------
+
+  buildHud() {
+    const root = document.createElement('div');
+    root.id = 'rs-hud';
+    root.className = 'rs-hud';
+    root.innerHTML = `
+      <div class="rs-panel rs-left">
+        <div class="rs-title">MASSSTAB 1:1</div>
+        <div class="rs-date" id="rs-date"></div>
+        <div class="rs-rate" id="rs-rate"></div>
+        <div class="rs-rate" id="rs-drive"></div>
+        <div class="rs-list" id="rs-list"></div>
+        <div class="rs-keys">X Flug zum Ziel · , . Zeitraffer<br>0 jetzt · 5 Namen an/aus</div>
+      </div>
+      <div class="rs-panel rs-info" id="rs-info"></div>`;
+    document.body.appendChild(root);
+    this.hud = {
+      root,
+      date: root.querySelector('#rs-date'),
+      rate: root.querySelector('#rs-rate'),
+      drive: root.querySelector('#rs-drive'),
+      list: root.querySelector('#rs-list'),
+      info: root.querySelector('#rs-info'),
+    };
+    this.markerShow = new Map();
+
+    // The list of bodies: click selects, double click flies there
+    this.hud.list.innerHTML = this.planets.filter((p) => !p.parent).map((p) => {
+      const moons = (p.moons || []).slice().sort((a, b) => a.orbit.a - b.orbit.a)
+        .map((m) => `<span class="rs-item rs-moon" data-body="${m.name}">${displayName(m.name)}</span>`).join('');
+      return `<div class="rs-row"><span class="rs-item" data-body="${p.name}">${displayName(p.name)}</span>${moons}</div>`;
+    }).join('');
+    this.hud.list.addEventListener('click', (e) => {
+      const el = e.target.closest('[data-body]');
+      if (el) this.selectByName(el.dataset.body);
+    });
+    this.hud.list.addEventListener('dblclick', (e) => {
+      const el = e.target.closest('[data-body]');
+      if (el && this.game.flying()) this.startGoto(this.planets.find((p) => p.name === el.dataset.body));
+    });
+
+    this.hudTimer = 0;
+  }
+
+  markerVisible(proxy) {
+    return this.markerShow.get(proxy) !== false;
+  }
+
+  // Whether another body stands in front of this one, seen from the camera
+  hiddenBehind(p, d) {
+    const cam = this.camera.position;
+    const u = _v.copy(p.group.position).sub(cam).divideScalar(d);
+    return this.planets.some((o) => {
+      if (o === p) return false;
+      const rel = _w.copy(o.group.position).sub(cam);
+      const along = rel.dot(u);
+      if (along <= 0 || along >= d) return false;
+      return rel.lengthSq() - along * along < o.radius * o.radius;
+    });
+  }
+
+  updateHud(frameTime) {
+    const g = this.game;
+    const cam = this.camera.position;
+    // The panels of this mode go with the cockpit: not while walking through the ship or taking photos
+    const show = g.simRunning && !(g.photo && g.photo.active) && !g.onFoot.active;
+    this.hud.root.classList.toggle('hidden', !show);
+    if (!show) return;
+
+    // Which bodies the HUD may mark (ui.js asks markerVisible): not behind another body, not a moon crowding its
+    // planet, not a disc that fills the view
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const screen = new Map();
+    this.planets.forEach((p) => {
+      _v.copy(p.group.position).project(this.camera);
+      const inFront = _v.z < 1 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1;
+      screen.set(p, { x: (_v.x * 0.5 + 0.5) * w, y: (-_v.y * 0.5 + 0.5) * h, inFront });
+    });
+    this.planets.forEach((p) => {
+      const s = screen.get(p);
+      let showLabel = this.showLabels && s.inFront;
+      // A moon's name only once it stands clear of its planet on screen
+      if (showLabel && p.parent) {
+        const ps = screen.get(p.parent);
+        showLabel = Math.hypot(s.x - ps.x, s.y - ps.y) > 26;
+      }
+      const d = p.group.position.distanceTo(cam);
+      if (showLabel && this.hiddenBehind(p, d)) showLabel = false;
+      // No label on top of a body that fills the view
+      const discPx = (p.radius / d) * h / (2 * Math.tan((this.camera.fov / 2) * DEG));
+      if (discPx > h * 0.25) showLabel = false;
+      this.markerShow.set(p.proxy, showLabel);
+    });
+
+    // The panels a few times a second
+    this.hudTimer -= frameTime;
+    if (this.hudTimer > 0) return;
+    this.hudTimer = 0.1;
+    const date = dateFromDays(this.days);
+    this.hud.date.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })}`;
+    this.hud.rate.textContent = `Zeitraffer ${RATES[this.rateIndex][1]} · UTC`;
+    this.hud.drive.textContent = this.driveMult > 1.5 ? `Marschantrieb ×${fmtNum(this.driveMult, 0)}` : 'Marschantrieb aus (nah am Boden)';
+
+    this.hud.list.querySelectorAll('.rs-item').forEach((el) => {
+      el.classList.toggle('rs-sel', !!this.target && el.dataset.body === this.target.name);
+      el.classList.toggle('rs-frame', !!this.frame && el.dataset.body === this.frame.name);
+    });
+
+    const t = this.target;
+    if (!t) {
+      this.hud.info.classList.add('hidden');
+      return;
+    }
+    this.hud.info.classList.remove('hidden');
+    const d = t.group.position.distanceTo(this.shipPos);
+    const km = d * KM;
+    const ang = 2 * Math.asin(Math.min(1, t.radius / d));
+    let lit = '';
+    if (t !== this.sun) {
+      const toSun = _v.copy(t.group.position).negate().normalize();
+      const toShip = _w.copy(this.shipPos).sub(t.group.position).normalize();
+      lit = ` · beleuchtet <b>${fmtNum(50 * (1 + toSun.dot(toShip)))} %</b>`;
+    }
+    const year = t.parent ? t.orbit.P : t.data.orbitPeriod;
+    const day = t.parent ? null : t.info.rot;
+    const kind = t.parent ? `Mond von ${displayName(t.parent.name)}` : t.info.kind;
+    const fact = t.data.details && t.data.details.funFact;
+    const speed = this.goto ? '' : `<p>Fahrt <b>${formatSpeed(g.ship.velocity.length())}</b></p>`;
+    this.hud.info.innerHTML = `
+      <div class="rs-title">${displayName(t.name).toUpperCase()} <span class="rs-dim">${kind}</span></div>
+      <p>Entfernung <b>${fmtDist(km)}</b> · Licht <b>${fmtLightTime(km)}</b></p>
+      <p>Durchmesser <b>${fmtNum(t.data.realRadius * 2)} km</b> · am Himmel <b>${fmtAngle(ang)}</b>${lit}</p>
+      ${year ? `<p>${t.parent ? 'Umlauf' : 'Jahr'} <b>${fmtDuration(year)}</b>${day ? ` · Tag <b>${fmtDuration(Math.abs(day) / 24)}</b>` : t.parent ? ' · gebunden' : ''}</p>` : day ? `<p>Drehung <b>${fmtDuration(day / 24)}</b></p>` : ''}
+      ${speed}
+      ${fact ? `<p class="rs-fact">${fact}</p>` : ''}`;
+  }
+}
+
+// Sky, stars, galaxies and eclipse helpers are the career's own, borrowed from its solar system
+Object.assign(RealSim.prototype, {
+  createStarfield: SolarSystem.prototype.createStarfield,
+  createGalaxies: SolarSystem.prototype.createGalaxies,
+  createGalaxyTexture: SolarSystem.prototype.createGalaxyTexture,
+  setSkyGain: SolarSystem.prototype.setSkyGain,
+  sunVisibilityAt: SolarSystem.prototype.sunVisibilityAt,
+  updatePlanetshine: SolarSystem.prototype.updatePlanetshine,
+});

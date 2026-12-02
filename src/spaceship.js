@@ -1341,7 +1341,7 @@ export class Spaceship {
     }
 
     // Plumes, nozzle glow and nav lights
-    this.model.update(this.lastDelta || 0.016, soundThrottle, this.autopilotActive && !this.isHolding(), this.boosting);
+    this.model.update(this.lastDelta || 0.016, soundThrottle, (this.autopilotActive && !this.isHolding()) || !!this.realCruise, this.boosting);
   }
 
   updateCamera(camera, delta) {

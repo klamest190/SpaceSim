@@ -305,7 +305,7 @@ function createCoronaTexture() {
 // One body of the solar system: surface, and where it has them clouds, atmosphere and rings.
 // group sits on the orbit; tilt carries the axial tilt; mesh spins and its scale is the radius.
 export class PlanetBody {
-  constructor(renderer, data, seed) {
+  constructor(renderer, data, seed, shared = null) {
     this.data = data;
     this.renderer = renderer;
     this.seed = seed;
@@ -403,8 +403,10 @@ export class PlanetBody {
 
     const defines = { ...SURFACE_DEFINES[data.name] };
     const heightMap = 'HEIGHT_IN_ALPHA' in defines;
-    u.uColorMap.value = bakeMap(renderer, defines, 0, texWidth, heightMap ? THREE.HalfFloatType : THREE.UnsignedByteType, seed);
-    if (data.name === 'Earth' || data.auxMap) {
+    const su = shared && shared.uniforms;
+    u.uColorMap.value = su ? su.uColorMap.value : bakeMap(renderer, defines, 0, texWidth, heightMap ? THREE.HalfFloatType : THREE.UnsignedByteType, seed);
+    if (su) u.uAuxMap.value = su.uAuxMap.value;
+    else if (data.name === 'Earth' || data.auxMap) {
       const auxWidth = Math.min((data.auxMap || 2048) * PLANET_DETAIL, 4096, renderer.capabilities.maxTextureSize);
       u.uAuxMap.value = bakeMap(renderer, defines, 1, Math.max(256, Math.round(auxWidth * BAKE_SCALE)), THREE.HalfFloatType, seed);
     }
@@ -418,7 +420,8 @@ export class PlanetBody {
       atmoDefines.ATMO_FIXED_STEP = '';
     }
     if (atmo) {
-      u.uMultiScat.value = bakeMultiScatter(renderer, u, atmo, atmo.mieCol ? { MIE_TINT: '' } : {});
+      // The table is in shell-relative terms, so a body of another size can share it
+      u.uMultiScat.value = su ? su.uMultiScat.value : bakeMultiScatter(renderer, u, atmo, atmo.mieCol ? { MIE_TINT: '' } : {});
       atmoDefines.MULTI_SCAT = '';
       if (atmo.ozone) atmoDefines.OZONE = '';
     }
@@ -428,7 +431,7 @@ export class PlanetBody {
 
     if (data.rings) {
       const range = [data.rings.inner, data.rings.outer];
-      u.uRingMap.value = createRingTexture(data.name, range);
+      u.uRingMap.value = su ? su.uRingMap.value : createRingTexture(data.name, range);
       u.uRingRange.value.set(range[0], range[1]);
     }
 

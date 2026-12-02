@@ -3626,7 +3626,7 @@ button:focus-visible {
 
 .difficulty-cards {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 14px;
 }
 
@@ -3647,7 +3647,7 @@ button:focus-visible {
 }
 
 .difficulty-card.easy h3 { color: #8cf0ff; }
-.difficulty-card.hard h3 { color: #ff7a5a; }
+.difficulty-card.normal h3 { color: #ffb45a; }
 
 .difficulty-card h3 small {
   font-size: 1rem;
@@ -4256,4 +4256,143 @@ body.cockpit-3d .overhead-flank.right { border-radius: 0 6px 6px 0; }
 
 .plan-breach.patched {
   fill: rgba(255, 176, 0, 0.35);
+}
+
+/* ==========================================================================
+   Realistic simulation (realSim.js): the solar system 1:1, a free camera
+   ========================================================================== */
+
+.start-real {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: -8px 0 18px;
+}
+
+.start-real span {
+  font-size: 1.05rem;
+  color: var(--phosphor-dim);
+}
+
+.rs-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  color: var(--phosphor);
+  text-shadow: 0 0 8px rgba(92, 255, 122, 0.5);
+}
+
+.rs-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  font-family: var(--font-screen);
+  color: var(--phosphor);
+}
+
+.rs-panel {
+  position: absolute;
+  padding: 6px 10px;
+  background: rgba(3, 8, 5, 0.62);
+  border: 1px solid var(--phosphor-faint);
+  text-shadow: 0 0 5px rgba(92, 255, 122, 0.35);
+}
+
+.rs-panel b {
+  font-weight: 400;
+  color: var(--amber);
+  text-shadow: 0 0 5px rgba(255, 176, 0, 0.45);
+}
+
+.rs-title {
+  font-size: 1.15rem;
+  letter-spacing: 0.06em;
+}
+
+.rs-dim {
+  color: var(--phosphor-dim);
+}
+
+/* Left column under the comm screen: date and time lapse, then the bodies to pick (moons after their planet) */
+.rs-left {
+  top: 160px;
+  left: 14px;
+  width: 215px;
+  font-size: 1.05rem;
+  pointer-events: auto;
+}
+
+.rs-date {
+  font-size: 1.3rem;
+  color: var(--amber);
+}
+
+.rs-rate {
+  color: var(--phosphor-dim);
+}
+
+.rs-keys {
+  margin-top: 6px;
+  color: var(--phosphor-dim);
+  font-size: 0.95rem;
+  line-height: 1.1;
+}
+
+.rs-list {
+  margin-top: 6px;
+  border-top: 1px solid var(--phosphor-faint);
+  padding-top: 4px;
+}
+
+.rs-row {
+  line-height: 1.2;
+}
+
+.rs-item {
+  cursor: pointer;
+  padding: 0 3px;
+}
+
+.rs-item:hover {
+  background: var(--phosphor-faint);
+}
+
+.rs-item.rs-moon {
+  font-size: 0.9rem;
+  color: var(--phosphor-dim);
+}
+
+.rs-item.rs-sel {
+  color: var(--amber);
+}
+
+.rs-item.rs-frame {
+  text-decoration: underline;
+}
+
+/* Right: what the target really is */
+.rs-info {
+  top: 130px;
+  right: 14px;
+  width: 320px;
+  font-size: 1.05rem;
+  line-height: 1.15;
+}
+
+.rs-info p {
+  margin-top: 2px;
+}
+
+.rs-fact {
+  margin-top: 6px !important;
+  color: var(--phosphor-dim);
+  font-size: 0.98rem;
 }

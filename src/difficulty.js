@@ -1,6 +1,6 @@
 import { STARTING_DEBT } from './world';
 
-// Three ways to play. Everything the game scales is read from here.
+// Two ways to play (an old save on the former 'Schwer' level continues as Herausfordernd). Everything the game scales is read from here.
 //  freeWarp     jumps cost no fuel
 //  damageTaken  multiplier on every hit the player's ship takes
 //  eventRate    how often encounters (pirates, scans, raids) happen
@@ -20,22 +20,15 @@ export const DIFFICULTIES = {
     infiniteMissiles: true, maxAttackers: 2, wingMax: 3, wingBudget: 0.7, enemyHull: 0.6, enemySkill: 0.7,
   },
   normal: {
-    label: 'Normal',
-    tagline: 'Die Karriere, wie sie gedacht ist',
+    label: 'Herausfordernd',
+    tagline: 'Die Karriere, wie sie gedacht ist: jede Entscheidung zählt',
     perks: ['Sprünge kosten Treibstoff', '1.000 Cr Startkapital, 40.000 Cr Schulden', 'Serienschiff, 2 Raketen', 'Normaler Schaden und Lohn'],
     credits: 1000, debt: STARTING_DEBT, upgradeTier: 1, fullAmmo: false,
     freeWarp: false, damageTaken: 1, eventRate: 1, rewardMult: 1, pilotFee: 40,
   },
-  hard: {
-    label: 'Schwer',
-    tagline: 'Für alte Hasen',
-    perks: ['Sprünge kosten 50 % mehr Treibstoff', '300 Cr Startkapital, 60.000 Cr Schulden', 'Serienschiff, keine Raketen', '40 % mehr Schaden, häufiger Ärger, weniger Lohn'],
-    credits: 300, debt: 60000, upgradeTier: 1, fullAmmo: false, noMissiles: true,
-    freeWarp: false, warpCostMult: 1.5, damageTaken: 1.4, eventRate: 1.35, rewardMult: 0.85, pilotFee: 80,
-  },
 };
 
-export const DIFFICULTY_KEYS = ['easy', 'normal', 'hard'];
+export const DIFFICULTY_KEYS = ['easy', 'normal'];
 
 export function difficultyOf(game) {
   return DIFFICULTIES[game.difficulty] || DIFFICULTIES.normal;

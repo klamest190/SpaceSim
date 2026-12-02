@@ -70,8 +70,8 @@ export class Thermal {
     const g = this.game;
     const ship = g.ship;
     const ss = g.solarSystem;
-    const d = Math.max(ship.position.length(), 1);
-    let sun = SUN_AT_EARTH * Math.min(80, Math.pow(1496 / d, 1.6)) * ss.sunVisibility;
+    const au = Math.max(ss.sunDistanceAU(ship.position), 1 / 1496);
+    let sun = SUN_AT_EARTH * Math.min(80, Math.pow(1 / au, 1.6)) * ss.sunVisibility;
     let entry = 0;
     let ambient = 0;
     const surface = g.surface;

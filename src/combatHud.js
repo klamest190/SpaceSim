@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { displayName } from './names';
+import { units } from './units';
 
 // The fighting half of the HUD, projected onto the canopy: brackets on every contact (red hostile, blue SOLPOL,
 // amber civilian), the lead pip that shows where to shoot, the missile lock diamond, arrows to things off screen,
@@ -16,7 +17,7 @@ const VEL_MIN = 0.6;                                // below this the ship is as
 const VEL_CENTRE = Math.cos(THREE.MathUtils.degToRad(1.5)); // on the crosshair: the marker gives way to it
 
 const fmtDist = (d) => {
-  const km = d * 100000;
+  const km = d * units.kmPerUnit;
   if (km >= 1e6) return `${(km / 1e6).toFixed(1).replace('.', ',')} Mio km`;
   return `${Math.round(km / 1000).toLocaleString('de-DE')}.000 km`;
 };
@@ -322,7 +323,8 @@ export class CombatHUD {
 
   updateTracker(missions, ship) {
     const m = missions.tracked;
-    if (ship.isDestroyed) {
+    // No jobs and no story in the realistic mode
+    if (ship.isDestroyed || this.game.real) {
       this.tracker.classList.add('hidden');
       return;
     }

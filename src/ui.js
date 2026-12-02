@@ -11,6 +11,7 @@ import { controls } from './controls';
 import { music } from './music';
 import { SUBSYSTEMS } from './world';
 import { DIFFICULTIES, DIFFICULTY_KEYS, difficultyOf } from './difficulty';
+import { units, formatSpeed } from './units';
 
 const PROMPT_KEYS = {
   travel: ['[X] Hinfliegen', '[T] Nächstes Ziel'],
@@ -110,7 +111,7 @@ function wireframeFor(target) {
 }
 
 function formatDist(gameDistance) {
-  const km = gameDistance * 100000;
+  const km = gameDistance * units.kmPerUnit;
   if (km > 149600000) return `${(km / 149597870.7).toFixed(2).replace('.', ',')} AE`;
   return `${Math.round(km).toLocaleString('de-DE')} km`;
 }
@@ -272,6 +273,10 @@ export class UI {
     // Without a career to continue, the first start asks for a difficulty too
     this.launchBtn.addEventListener('click', () => (this.game.savedGame ? this.launch(false) : this.openDifficulty('start')));
     this.newCareerBtn.addEventListener('click', () => this.openDifficulty('start'));
+    // The realistic simulation runs on its own page: the career stays as it is
+    document.getElementById('real-mode-btn').addEventListener('click', () => {
+      window.location.search = '?modus=real';
+    });
 
     // Difficulty picker
     this.difficultyScreen = document.getElementById('difficulty-screen');
@@ -566,7 +571,8 @@ export class UI {
     if (this.passiveMarkers) {
       this.passiveMarkers.forEach(pm => {
         const far = pm.type === 'station' && pm.object.mesh.position.distanceTo(ship.position) > 6000;
-        if (ship.targetObject === pm.object || pm.object.hidden || far || surface) {
+        const realHides = this.game.real && !this.game.real.markerVisible(pm.object);
+        if (ship.targetObject === pm.object || pm.object.hidden || far || surface || realHides) {
           pm.element.classList.add('hidden');
           return;
         }
@@ -649,8 +655,7 @@ export class UI {
       displaySpeed = `WARP ${cFactor} c`;
       speedProgress = Math.min(100, (currentSpeed / ship.autopilotCruiseSpeed) * 100);
     } else {
-      const kmS = (currentSpeed * 1000).toFixed(0);
-      displaySpeed = `${Number(kmS).toLocaleString('de-DE')} km/s`;
+      displaySpeed = formatSpeed(currentSpeed);
       speedProgress = Math.min(100, (currentSpeed / ship.maxSpeed) * 100);
     }
     
@@ -682,7 +687,8 @@ export class UI {
       this.lastRelTarget = target;
       this.lastRelPos.copy(relPos);
       this.lastRelTime = now;
-      this.targetSpeed.innerText = `${Number((this.relSpeed * 1000).toFixed(0)).toLocaleString('de-DE')} km/s`;
+      // measured from the target's true approach: no cruise drive on top
+      this.targetSpeed.innerText = formatSpeed(this.relSpeed, false);
 
       this.targetKind.textContent = targetKind(target, this.game);
       if (target.kind === 'npc') {
@@ -758,7 +764,7 @@ export class UI {
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.quaternion);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(ship.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(ship.quaternion);
-    const toSun = ship.position.clone().negate().normalize();
+    const toSun = solarSystem.sunDirFrom(ship.position);
     const f = toSun.dot(fwd), r = toSun.dot(right), u = toSun.dot(up);
     const vis = solarSystem.sunVisibility ?? 1;
     const q = (v) => Math.round(THREE.MathUtils.clamp(v, 0, 1) * 40) / 40;
@@ -882,6 +888,13 @@ export class UI {
       return;
     }
     this.altimeter.classList.remove('alarm-text');
+    // In the realistic mode the bodies are the true ones, which only realSim.js knows
+    if (this.game.real) {
+      const text = ship.isDestroyed ? null : this.game.real.altimeterText();
+      this.altimeter.classList.toggle('hidden', !text);
+      if (text) this.altimeterValue.textContent = text;
+      return;
+    }
     let nearest = null;
     let nearestAltitude = Infinity;
     solarSystem.planets.forEach(p => {

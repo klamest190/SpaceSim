@@ -5,6 +5,7 @@ import { pilotSettings } from './spaceship';
 import { ShipInterior, INTERIOR_SCALE, FLOOR_Y, SEATED_EYE, WINDOWS } from './shipInterior';
 import { GOODS, GOOD_KEYS } from './world';
 import { displayName } from './names';
+import { units, formatSpeed } from './units';
 
 // Getting out of the pilot seat (U) and walking through the ship while it flies on without anyone at the stick.
 // The ship keeps its course, throttle and autopilot; gravity, pirates, police, planets and moons all carry on.
@@ -43,7 +44,7 @@ function objectPos(o) {
 }
 
 function formatDist(d) {
-  const km = d * 100000;
+  const km = d * units.kmPerUnit;
   if (km > 149600000) return `${(km / 149597870.7).toFixed(2).replace('.', ',')} AE`;
   return `${Math.round(km).toLocaleString('de-DE')} km`;
 }
@@ -720,7 +721,7 @@ export class OnFoot {
     const ship = g.ship;
     const rel = _v.copy(ship.velocity).sub(ship.frameVelocity);
     const cruising = ship.autopilotActive && !ship.isHolding();
-    const speed = cruising ? `WARP ${(rel.length() / 300).toFixed(1).replace('.', ',')} c` : `${Math.round(rel.length() * 1000).toLocaleString('de-DE')} km/s`;
+    const speed = cruising ? `WARP ${(rel.length() / 300).toFixed(1).replace('.', ',')} c` : formatSpeed(rel.length());
     const target = ship.targetObject;
     const tpos = objectPos(target);
     const thr = Math.round(ship.throttle * 100);

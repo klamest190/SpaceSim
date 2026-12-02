@@ -70,7 +70,11 @@ function distanceToSegment(point, start, travel) {
 const LOOT_COLORS = { ore: 0x9a6038, ice: 0x9fd0ff, food: 0x6fbf50, med: 0xf0f0f0, tech: 0x40c0ff, lux: 0xd0a0ff, stims: 0xff4060, arms: 0xff3020 };
 
 class Game {
-  constructor() {
+  // opts.real: the realistic mode (realSim.js): this ship, cockpit and weapons in the true solar system, without
+  // the career's world, and without touching its save
+  constructor(opts = {}) {
+    this.realMode = !!opts.real;
+    this.real = null;
     this.simRunning = false;
     this.paused = false;
     this.warpState = null; // 'charging', 'hyper', 'decelerating'
@@ -132,7 +136,7 @@ class Game {
 
     // Restore the pilot career, then spawn at the home station with it locked as first destination
     this.difficulty = 'normal';
-    this.savedGame = loadGame();
+    this.savedGame = this.realMode ? null : loadGame();
     if (this.savedGame) this.applySave(this.savedGame);
     this.autosaveTimer = 0;
     this.placeShipAtHome();
@@ -206,6 +210,7 @@ class Game {
   }
 
   saveProgress(extra = {}) {
+    if (this.realMode) return; // the realistic mode never writes over the career
     const ship = this.ship;
     saveGame(ship, {
       ...extra,
@@ -230,7 +235,7 @@ class Game {
     ship.applyUpgrades();
     ship.fullRepair();
     ship.fuel = ship.maxFuel;
-    ship.missiles = d.fullAmmo ? ship.maxMissiles : d.noMissiles ? 0 : 2;
+    ship.missiles = d.fullAmmo ? ship.maxMissiles : 2;
     ship.flares = d.fullAmmo ? ship.maxFlares : 4;
     this.law.reset();
     this.economy.reset();
@@ -335,6 +340,11 @@ class Game {
   setupControlBinds() {
     controls.onPress('t', () => {
       if (!this.flying()) return;
+      if (this.real) {
+        this.real.cycleTarget();
+        spaceAudio.playBeep();
+        return;
+      }
       const extra = this.npcs.ships.filter((n) => n.pos.distanceTo(this.ship.position) < this.ship.sensorRange);
       const dest = this.missions.destination();
       if (dest && dest.kind === 'waypoint') extra.push(dest);
@@ -345,6 +355,11 @@ class Game {
     // R: the nearest ship that is shooting at us, or whatever is under the crosshair
     controls.onPress('r', () => {
       if (!this.flying()) return;
+      if (this.real) {
+        if (this.real.targetUnderCrosshair(true)) spaceAudio.playBeep();
+        else sfx.denied();
+        return;
+      }
       const hostile = this.nearestHostile();
       const aimed = hostile || this.solarSystem.findTargetUnderCrosshair(this.ship, this.npcs.ships);
       if (aimed) {
@@ -359,7 +374,7 @@ class Game {
     controls.onPress('z', () => this.radio.hail());
 
     // J: the journal, where every quest and its place is a keypress away
-    controls.onPress('j', () => this.journal.toggle());
+    controls.onPress('j', () => { if (!this.real) this.journal.toggle(); });
 
     controls.onPress('f', () => {
       if (!this.flying()) return;
@@ -395,7 +410,7 @@ class Game {
       this.ui.toggleHelpGuide();
     });
 
-    controls.onPress('x', () => this.flyToTarget());
+    controls.onPress('x', () => (this.real ? this.real.flyToTarget() : this.flyToTarget()));
 
     // Pos1 (or the soft key under the target VDU): Earth as target, so the way home is one key away
     controls.onPress('home', () => this.targetHome());
@@ -407,7 +422,10 @@ class Game {
       else if (this.dockableStation) this.dockShip();
     });
 
-    controls.onPress('n', () => { if (!this.paused) this.ui.navMap.toggle(); });
+    controls.onPress('n', () => {
+      if (this.real) return this.hud.toast('Ziele im Realmodus: T, R oder die Liste links', 'info');
+      if (!this.paused) this.ui.navMap.toggle();
+    });
     controls.onPress('i', () => { if (this.flying() && !this.ui.navMap.isOpen) this.ui.openPause('log'); });
     // Arrow keys: the nav computer's list when it is open, otherwise the power distribution
     // (← shields, → weapons, ↑ engines, ↓ even split)
@@ -430,7 +448,7 @@ class Game {
       else this.ui.navMap.close(false);
     });
     ['1', '2', '3', '4'].forEach((key, i) => controls.onPress(key, () => {
-      if (this.ui.difficultyOpen) { if (i < 3) this.ui.chooseDifficulty(['easy', 'normal', 'hard'][i]); return; }
+      if (this.ui.difficultyOpen) { if (i < 2) this.ui.chooseDifficulty(['easy', 'normal'][i]); return; }
       if (this.journal.isOpen) return;
       if (!this.simRunning || this.paused) return;
       if (this.ship.isDocked && this.ui.stationUI.isOpen) this.ui.stationUI.answer(i);
@@ -588,6 +606,7 @@ class Game {
 
   targetHome() {
     if (!this.flying()) return;
+    if (this.real) return this.real.selectByName('Earth');
     const earth = this.solarSystem.planets.find((p) => p.name === 'Earth');
     this.setTarget(earth);
     spaceAudio.playBeep();
@@ -612,7 +631,7 @@ class Game {
   warpCost(dist) {
     const d = difficultyOf(this);
     if (d.freeWarp) return 0;
-    return Math.ceil((1.5 + dist / 1600) * (d.warpCostMult || 1) * this.crew.warpMult());
+    return Math.ceil((1.5 + dist / 1600) * this.crew.warpMult());
   }
 
   // A fresh career from the pause menu: everything back to the start, at the chosen difficulty
@@ -641,7 +660,8 @@ class Game {
     this.loots.forEach((loot) => this.scene.remove(loot.group));
     this.loots = [];
     this.startNewCareer(difficulty);
-    this.placeShipAtHome();
+    if (this.real) this.real.placeStart();
+    else this.placeShipAtHome();
     ship.cameraMode = 'cockpit';
     ship.mesh.visible = true;
     this.ui.navMap.close(false);
@@ -953,12 +973,17 @@ class Game {
     let delta = frameTime;
     if (this.paused) delta = 0;
 
-    this.solarSystem.update(delta, this.ship ? this.ship.position : null);
+    const real = this.real;
+    // The realistic mode keeps the career's world switched off: realSim.js draws the true one
+    if (!real) this.solarSystem.update(delta, this.ship ? this.ship.position : null);
 
     if (this.simRunning && delta > 0) {
       const low = this.surface.active;
-      if (this.warpState) this.updateWarpJump(delta);
-      if (!low) this.updateAimedTarget();
+      if (this.warpState && !real) this.updateWarpJump(delta);
+      if (!low) {
+        if (real) real.updateAimedTarget();
+        else this.updateAimedTarget();
+      }
       if (low) {
         // Atmospheric flight: the ship flies and is filmed in local terms, then goes back to its point in space
         if (this.onFoot.active) this.onFoot.forceSit('Atmosphäreneintritt: Du hechtest zurück in den Pilotensitz!');
@@ -972,8 +997,9 @@ class Game {
           this.ship.updateCamera(this.camera, 1);
         }
       } else {
+        if (real) real.beforeShip(delta);
         this.ship.update(delta, this.solarSystem);
-        this.aero.update(delta);
+        if (!real) this.aero.update(delta);
         // Out of the seat the ship flies on by itself and the camera walks through it
         if (this.onFoot.active) this.onFoot.update(delta);
         else this.ship.updateCamera(this.camera, delta);
@@ -988,7 +1014,10 @@ class Game {
       }
 
       if (this.ship.atmosphereContact > 0) this.ship.atmosphereContact -= delta;
-      if (!this.surface.active) {
+      if (!this.surface.active && real) {
+        // Only the ship's own: its shots, missiles and flares
+        this.combat.update(delta);
+      } else if (!this.surface.active) {
         this.npcs.update(delta);
         this.pirateBases.update(delta);
         this.combat.update(delta);
@@ -997,21 +1026,25 @@ class Game {
         this.surface.updateApproach(delta);
         this.ringField.update(delta, this.solarSystem.time);
       }
-      this.trajectory.update(delta);
-      this.docking.update(delta);
+      if (!real) {
+        this.trajectory.update(delta);
+        this.docking.update(delta);
+      }
       this.shipSystems.update(delta);
       // The bridge speakers, heard from wherever the pilot is: full at the seat, through the doors elsewhere
       const onBridge = !this.onFoot.active || this.onFoot.eye.z < -2.2;
       spaceAudio.updateSensors(delta, this.ship.systems.sensors, onBridge ? 1 : 0.35);
       this.heat.update(delta);
       this.updateFlightInfo();
-      this.missions.update(delta);
-      this.crew.update(delta);
-      this.rival.update(delta);
-      this.radio.update(delta);
-      this.law.update(delta);
-      this.storm.update(delta);
-      this.economy.update(delta);
+      if (!real) {
+        this.missions.update(delta);
+        this.crew.update(delta);
+        this.rival.update(delta);
+        this.radio.update(delta);
+        this.law.update(delta);
+        this.storm.update(delta);
+        this.economy.update(delta);
+      }
       if (this.surface.active) {
         this.fx.update(delta, this.camera, { velocity: this.surface.local.vel, frameVelocity: ZERO, isWarping: false });
       } else {
@@ -1022,7 +1055,7 @@ class Game {
       this.onFoot.updateSeated();
       this.ui.update(this.ship, this.solarSystem, this.camera);
       this.hud.update(delta);
-      this.ui.tutorial.update(this.ship, this.dockableStation);
+      if (!real) this.ui.tutorial.update(this.ship, this.dockableStation);
       music.update(delta, this.dangerLevel());
 
       this.autosaveTimer += delta;
@@ -1047,15 +1080,22 @@ class Game {
       controls.clearDeltas();
     }
 
-    if (this.surface.active) this.surface.prepareRender(this.camera, delta);
-    else {
-      this.solarSystem.updateView(this.camera);
-      this.ringField.updateView(this.camera, this.renderer);
+    if (real) {
+      // The true solar system behind the ship: its own camera follows this one, it lights the ship and its eyes
+      // set the exposure
+      real.sync(delta, frameTime);
+    } else {
+      if (this.surface.active) this.surface.prepareRender(this.camera, delta);
+      else {
+        this.solarSystem.updateView(this.camera);
+        this.ringField.updateView(this.camera, this.renderer);
+      }
+      if (!this.surface.active && this.ship) this.envProbe.update(frameTime, this.simRunning ? this.ship.position : this.camera.position);
+      this.eyes.update(delta);
     }
-    if (!this.surface.active && this.ship) this.envProbe.update(frameTime, this.simRunning ? this.ship.position : this.camera.position);
-    this.eyes.update(delta);
     if (this.cockpit3d) this.cockpit3d.update(frameTime);
-    this.glare.update(this);
+    if (real) real.updateGlare();
+    else this.glare.update(this);
     // Inside a station the painted interior covers the screen: no need to render space behind it
     if (!(this.ship.isDocked && this.ui.stationUI.isOpen)) this.composer.render(delta);
     if (this.photo.active) this.photo.afterRender();
@@ -1461,6 +1501,26 @@ class Game {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+  // ?modus=real: the solar system 1:1 without the career (realSim.js)
+  if (new URLSearchParams(window.location.search).get('modus') === 'real') {
+    document.getElementById('start-screen').classList.add('hidden');
+    const loading = document.createElement('div');
+    loading.className = 'rs-loading';
+    loading.textContent = 'Sonnensystem wird berechnet …';
+    document.body.appendChild(loading);
+    // Let the message paint before the planets are baked
+    setTimeout(() => import('./realSim').then(({ RealSim }) => {
+      const game = new Game({ real: true });
+      const sim = new RealSim(game);
+      sim.start();
+      loading.remove();
+      if (import.meta.env.DEV) {
+        window.__game = game;
+        window.__real = sim;
+      }
+    }), 60);
+    return;
+  }
   const game = new Game();
   if (import.meta.env.DEV) window.__game = game; // console access while developing
 });

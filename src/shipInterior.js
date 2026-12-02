@@ -1514,7 +1514,7 @@ export class ShipInterior {
     const S = this.shared;
 
     // Sunlight: parallel rays from the Sun, dimmed in a planet's shadow
-    S.uSunDir.value.copy(ship.position).negate().normalize().applyQuaternion(inv);
+    solarSystem.sunDirFrom(ship.position, S.uSunDir.value).applyQuaternion(inv);
     const vis = solarSystem.sunVisibility ?? 1;
     S.uSunCol.value.setRGB(1.0, 0.96, 0.9).multiplyScalar(3.2 * vis);
     // Planetshine from the fill light
