@@ -19,6 +19,7 @@ const PROMPT_KEYS = {
   besideStation: ['[X] Andockposition', '[T] Nächstes Ziel'],
   combat: ['[R] Nächster Feind', '[Rechtsklick] Rakete', '[K] Täuschkörper', '[Z] Funk'],
   ship: ['[Z] Anfunken', '[X] Hinfliegen', '[T] Nächstes Ziel'],
+  land: ['[L] Landen', '[T] Nächstes Ziel'],
 };
 
 const FACTION_LABEL = { pirate: 'ASCHEBUND', police: 'SOLPOL', civil: 'ZIVIL', rogue: 'FALSCHE SOLPOL' };
@@ -975,8 +976,11 @@ export class UI {
     if (!ship.isDocked && !ship.isDestroyed && !this.game.warpState && !this.navMap.isOpen && !(this.game.surface && this.game.surface.active)) {
       const fighting = target && target.kind === 'npc' && this.game.npcs.isHostile(target, ship);
       const targetPos = target ? (target.group ? target.group.position : target.mesh.position) : null;
+      const real = this.game.real;
       if (fighting) keys = PROMPT_KEYS.combat;
       else if (!target) keys = null;
+      // realistic mode, close over the Moon with it targeted: L sets down on it
+      else if (real && real.lander && real.moon && target === real.moon.proxy && real.lander.canLand()) keys = PROMPT_KEYS.land;
       else if (target.kind === 'npc' && targetPos.distanceTo(ship.position) < 2500) keys = PROMPT_KEYS.ship;
       else if (ship.stationHold) keys = PROMPT_KEYS.hold;
       else if (ship.autopilotActive) keys = null; // still closing in on the hold point

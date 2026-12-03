@@ -18,7 +18,9 @@ class Controls {
     // On foot inside the ship the same keys walk instead of fly: the ship sees no input at all
     this.walkMode = false;
     this.seatPrompt = false; // set by the game while "[E] Aufstehen" is offered
-    this.walk = { fwd: false, back: false, left: false, right: false, run: false, jump: false };
+    this.walk = { fwd: false, back: false, left: false, right: false, run: false, jump: false, down: false, rollL: false, rollR: false, brake: false };
+    // Outside the ship with the jetpack (eva.js): the walking keys plus up, down, roll and brake
+    this.evaMode = false;
     this.look = { x: 0, y: 0 };
 
     // Direct mouse movement deltas for 1:1 steering or free-look
@@ -142,6 +144,23 @@ class Controls {
     this.zoomDelta = 0;
   }
 
+  // Jetpack keys outside the ship: Space up held (not a jump), Ctrl / C down, Q / E roll, X brake, F climbs in
+  evaKey(e, down) {
+    const w = this.walk;
+    switch (e.code) {
+      case 'Space': w.jump = down; return null;
+      case 'ControlLeft': case 'ControlRight': case 'KeyC': w.down = down; return null;
+      case 'KeyQ': w.rollL = down; return null;
+      case 'KeyE': w.rollR = down; return null;
+      case 'KeyX': w.brake = down; return null;
+      case 'KeyF': return down ? 'use' : null;
+      case 'KeyH': return down ? 'evahome' : null;
+      case 'KeyV': return down ? 'evacam' : null;
+      case 'KeyU': return null;
+    }
+    return this.walkKey(e, down);
+  }
+
   // Walking keys; returns the press event to fire, if any. Only keys that make sense on foot fire.
   walkKey(e, down) {
     const w = this.walk;
@@ -177,7 +196,8 @@ class Controls {
 
   handleKeyDown(e) {
     if (this.walkMode) {
-      this.fire(this.walkKey(e, true), e);
+      if (this.evaMode && (e.code === 'Space' || e.code.startsWith('Control'))) e.preventDefault();
+      this.fire(this.evaMode ? this.evaKey(e, true) : this.walkKey(e, true), e);
       return;
     }
     let keyTriggered = null;
@@ -329,7 +349,8 @@ class Controls {
 
   handleKeyUp(e) {
     if (this.walkMode) {
-      this.walkKey(e, false);
+      if (this.evaMode) this.evaKey(e, false);
+      else this.walkKey(e, false);
       return;
     }
     switch (e.code) {

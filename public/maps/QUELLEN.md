@@ -1,0 +1,40 @@
+# Quellen der Karten (Realmodus)
+
+Alle Karten stammen von Raumsonden und Satelliten der NASA bzw. vom USGS und sind gemeinfrei
+(Werke der US-Bundesregierung). Für das Spiel wurden sie verkleinert, als JPEG gespeichert und
+teils farblich angeglichen (Lücken gefüllt, Graustufenkarten mit der echten Farbe des Körpers getönt).
+Alle Karten sind zylindrisch (equirektangulär), Längengrad 0 in der Mitte, Osten rechts. Wo eine Sonde einen
+Teil nie gesehen hat (Uranusmonde und Charon im Norden bzw. Süden, Plutos Süden), ist er mit der gegenüberliegenden
+Seite (an der Mitte gespiegelt) gefüllt, und was dann noch fehlt, weich aus den Rändern verlaufen. Das ist also
+nicht die echte Oberfläche, nur ein Platzhalter.
+
+| Datei | Körper | Quelle |
+|---|---|---|
+| earth_day_01/04/07/10.jpg | Erde (Januar, April, Juli, Oktober) | NASA Earth Observatory, Blue Marble Next Generation (R. Stöckli), Monatskarten 2004 |
+| earth_night.jpg | Erde, Stadtlichter | NASA Earth Observatory, Black Marble 2016 (Suomi NPP VIIRS) |
+| earth_clouds.jpg | Erde, Wolken | NASA Visible Earth, „cloud_combined_2048“ (MODIS) |
+| moon.jpg | Mond | NASA SVS, CGI Moon Kit: LRO LROC WAC Farbmosaik |
+| moon_height.jpg | Mond, Höhen | NASA SVS, CGI Moon Kit: LRO LOLA Höhenmodell (ldem_3_8bit) |
+| mercury.jpg | Merkur | NASA/JHU APL/Carnegie, MESSENGER MDIS Globalmosaik |
+| mars.jpg | Mars | NASA/USGS, Viking MDIM 2.1 Farbmosaik |
+| jupiter.jpg | Jupiter | NASA/JPL/Space Science Institute, Cassini, Zylinderkarte Dezember 2000 (PIA07782) |
+| io.jpg | Io | USGS Astrogeology, Galileo SSI/Voyager Globalmosaik (ClrMerge, 1 km) |
+| europa.jpg | Europa | USGS Astrogeology, Voyager/Galileo SSI Globalmosaik (500 m) |
+| ganymede.jpg | Ganymed | USGS Astrogeology, Voyager/Galileo SSI Globalmosaik (1 km) |
+| callisto.jpg | Kallisto | USGS Astrogeology, Voyager/Galileo SSI Globalmosaik (1 km) |
+| enceladus.jpg | Enceladus | NASA/JPL-Caltech/Space Science Institute/LPI, Cassini ISS Globalkarte |
+| phobos.jpg | Phobos | USGS Astrogeology / DLR, Viking-Globalmosaik (40 px/°) |
+| ceres.jpg | Ceres | USGS Astrogeology / DLR, Dawn Framing Camera Globalmosaik (Okt. 2015) |
+| vesta.jpg | Vesta | USGS Astrogeology, Dawn Framing Camera HAMO-Globalmosaik |
+| mimas.jpg | Mimas | NASA/JPL-Caltech/Space Science Institute/LPI, Cassini-Farbkarte PIA18437 (als Graustufen) |
+| tethys.jpg | Tethys | USGS Astrogeology, Cassini-Globalmosaik (293 m) |
+| dione.jpg | Dione | USGS Astrogeology, Cassini/Voyager-Globalmosaik (154 m) |
+| rhea.jpg | Rhea | USGS Astrogeology, Cassini/Voyager-Globalmosaik (417 m) |
+| iapetus.jpg | Iapetus | USGS Astrogeology, Cassini/Voyager-Globalmosaik (783 m) |
+| miranda.jpg, ariel.jpg, umbriel.jpg, titania.jpg, oberon.jpg | Uranusmonde | Caltech/JPL/USGS, Voyager-2-Mosaike (nur die Südhalbkugel wurde gesehen) |
+| pluto.jpg | Pluto | NASA/JHU APL/SwRI, New Horizons Farbkarte |
+| charon.jpg | Charon | USGS Astrogeology, New Horizons LORRI/MVIC-Globalmosaik (300 m) |
+
+Ohne eigene Karte (dort verdecken Wolken oder Dunst die Oberfläche, es gibt keine gemeinfreie globale
+Aufnahme, oder es ist ein Komet): Sonne, Venus, Saturn, Uranus, Neptun, Titan, Triton, Deimos, Halley, Encke.
+Sie behalten die berechneten Oberflächen.

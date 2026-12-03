@@ -12,6 +12,12 @@ import { controls } from './controls';
 import { spaceAudio } from './audio';
 import { music } from './music';
 import { units, formatSpeed } from './units';
+import { RealMaps } from './realMaps';
+import { StarMap } from './starMap';
+import { EXTRA_BODIES, EXTRA_MOONS, BODY_ORDER } from './realBodies';
+import { RealComets } from './realComets';
+import { MoonSurface, CLEAR } from './moonSurface';
+import { CAREER_ENABLED } from './modes';
 
 // The realistic mode: the career's own ship (cockpit, instruments, lasers, missiles, walking through it, all of it)
 // in the real solar system, 1:1. No stations, no other ships, no pirates, no missions: the Sun, the eight planets and
@@ -63,6 +69,12 @@ const BODY_INFO = {
   Saturn: { pole: [40.59, 83.54], w0: 38.9, rot: 10.656, H: -8.88, kind: 'Gasriese' },
   Uranus: { pole: [257.31, -15.18], w0: 203.81, rot: -17.24, H: -7.19, kind: 'Eisriese' },
   Neptune: { pole: [299.36, 43.46], w0: 253.18, rot: 16.11, H: -6.87, kind: 'Eisriese' },
+  Ceres: { pole: [291.421, 66.758], w0: 170.65, rot: 9.07417, H: 3.34, kind: 'Zwergplanet' },
+  Vesta: { pole: [309.031, 42.235], w0: 285.39, rot: 5.342128, H: 3.25, kind: 'Protoplanet' },
+  // Pluto turns once in 6,4 days, always the same face to Charon (lockedTo)
+  Pluto: { pole: [132.993, -6.163], w0: 302.695, rot: -153.2935, H: -0.55, kind: 'Zwergplanet', lockedTo: 'Charon' },
+  Halley: { w0: 0, rot: 52.8, kind: 'Komet' },
+  Encke: { w0: 0, rot: 11.083, kind: 'Komet' },
 };
 
 // The moons: semi-major axis (km) and orbital period (days). L0: mean longitude at J2000 (degrees, ecliptic) where
@@ -77,12 +89,54 @@ const MOON_ORBITS = {
   Titan: { a: 1221870, P: 15.945421, phase: 1.3, H: -1.28 },
   Enceladus: { a: 237948, P: 1.370218, phase: 4.1, H: 2.1 },
   Triton: { a: 354759, P: 5.876854, phase: 2.6, incl: 157, H: -1.24 },
+  Phobos: { a: 9376, P: 0.31891, phase: 0.7, incl: 1.1, H: 11.8 },
+  Deimos: { a: 23463, P: 1.26244, phase: 3.9, incl: 1.8, H: 12.89 },
+  Mimas: { a: 185539, P: 0.942422, phase: 5.1, incl: 1.57, H: 3.3 },
+  Tethys: { a: 294619, P: 1.887802, phase: 1.9, incl: 1.12, H: 0.6 },
+  Dione: { a: 377396, P: 2.736915, phase: 3.3, H: 0.8 },
+  Rhea: { a: 527108, P: 4.518212, phase: 0.4, incl: 0.35, H: 0.1 },
+  Iapetus: { a: 3560820, P: 79.3215, phase: 2.2, incl: 15.47, H: 1.5 },
+  Miranda: { a: 129390, P: 1.413479, phase: 4.4, incl: 4.23, H: 3.5 },
+  Ariel: { a: 191020, P: 2.520379, phase: 0.9, H: 1.7 },
+  Umbriel: { a: 266000, P: 4.144177, phase: 2.8, H: 2.1 },
+  Titania: { a: 435910, P: 8.705872, phase: 5.6, H: 1.0 },
+  Oberon: { a: 583520, P: 13.463239, phase: 1.4, H: 1.2 },
+  Charon: { a: 19591, P: 6.387221, phase: 0, H: 1.0 },
 };
+const PLUTO_CHARON_MASS = 0.1218;        // Charon's mass over Pluto's: their common centre lies outside Pluto
 
-// Time lapse steps: simulated seconds per real second
+// Sunlight on the bodies with distance from the Sun. Truly it falls with the square of the distance (Neptune gets a
+// nine-hundredth of Earth's); the eye adapts to a good part of that, so the drawn light falls with the square root:
+// Jupiter at 44 %, Neptune at 18 % of Earth's, Mercury a little brighter, never dazzling
+// A small body's outline: the sphere pushed in and out by a few overlapping swells (its own copy of the geometry)
+function lumpyGeometry(sphere, amount, seed) {
+  const geo = sphere.clone();
+  const pos = geo.attributes.position;
+  const v = new THREE.Vector3();
+  const lobes = [];
+  for (let i = 0; i < 7; i++) {
+    const a = seed * 12.9898 + i * 78.233;
+    const r = (k) => { const x = Math.sin(a + k * 37.719) * 43758.5453; return x - Math.floor(x); };
+    lobes.push({ dir: new THREE.Vector3(r(1) - 0.5, r(2) - 0.5, r(3) - 0.5).normalize(), w: (r(4) - 0.4) * (i < 3 ? 1 : 0.5), sharp: 2 + r(5) * 6 });
+  }
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    let k = 1;
+    lobes.forEach((l) => { k += amount * l.w * Math.pow(Math.max(0, v.dot(l.dir)), l.sharp); });
+    v.multiplyScalar(Math.max(0.55, k));
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function sunlightAt(au) {
+  return THREE.MathUtils.clamp(1 / Math.sqrt(Math.max(au, 1e-3)), 0.14, 1.3);
+}
+
+// Time lapse steps: simulated seconds per real second. Real time by default, at most an hour per second
 const RATES = [
   [0, 'angehalten'], [1, 'Echtzeit'], [10, '10-fach'], [60, '1 min/s'], [600, '10 min/s'], [3600, '1 h/s'],
-  [21600, '6 h/s'], [86400, '1 Tag/s'], [604800, '1 Woche/s'], [2629800, '1 Monat/s'], [31557600, '1 Jahr/s'],
 ];
 const REALTIME = 1;
 
@@ -225,11 +279,19 @@ export class RealSim {
     this.buildSky();
     this.buildBodies();
     this.buildPoints();
+    this.comets = new RealComets(this, this.planets.filter((p) => p.comet), { km: KM, toReal: TO_REAL });
+    // The true faces of the bodies (spacecraft maps), loaded in the background
+    this.maps = new RealMaps(this);
     this.envProbe = new EnvProbe(this.renderer, this, this.sunPower);
     this.eyes = new EyeAdaptation(this);
     this.buildHud();
     this.bindKeys();
     this.updateBodies();
+    // The star map on N takes the place of the career's nav computer
+    this.starMap = new StarMap(this, { km: KM, toReal: TO_REAL });
+    this.lander = new MoonSurface(this, { km: KM, l2r: L2R });
+    game.ui.navMap = this.starMap;
+    document.body.classList.add('real-mode');
   }
 
   // ----- setup ---------------------------------------------------------------------------------
@@ -270,7 +332,7 @@ export class RealSim {
     const add = (src, seed, parent) => {
       const data = { ...src, radius: src.realRadius / KM };
       // The career's body of the same name lends its baked maps: drawn here at its true size
-      const twin = career.find((p) => p.name === src.name);
+      const twin = career.find((p) => p.name === (src.twin || src.name));
       const body = new PlanetBody(this.renderer, data, seed, twin ? twin.body : null);
       this.scene.add(body.group);
       const info = BODY_INFO[src.name] || {};
@@ -286,7 +348,15 @@ export class RealSim {
         orbit: MOON_ORBITS[src.name] || null,
         plane: new THREE.Quaternion(),
         H: info.H ?? (MOON_ORBITS[src.name] ? MOON_ORBITS[src.name].H : 0),
+        comet: src.comet || null,
+        baseLight: body.uniforms.uLight.value,
+        baseSunE: body.uniforms.uSunE.value,
+        // Never closer than this: a lumpy body's longest semi-axis
+        reach: (src.axes ? Math.max(...src.axes) : src.realRadius) / KM,
       };
+      // A lumpy body: its three axes (towards the planet, along the pole, across)
+      if (src.axes) body.mesh.scale.set(src.axes[0] / KM, src.axes[1] / KM, src.axes[2] / KM);
+      if (src.lumpy) body.mesh.geometry = lumpyGeometry(body.mesh.geometry, src.lumpy, seed);
       // Stand-in for the game's targeting and instruments: the same body, placed in the ship's own world
       p.proxy = { name: src.name, data, body, group: new THREE.Object3D(), radius: data.radius / L2R, parent: null, real: p };
       if (info.pole) {
@@ -300,11 +370,14 @@ export class RealSim {
       return p;
     };
     PLANET_DATA.forEach((d, i) => add(d, i * 17.0));
-    MOON_DATA.forEach((d, k) => add(d, 300 + k * 23.0, this.planets.find((p) => p.name === d.parent)));
+    EXTRA_BODIES.forEach((d, i) => add(d, 200 + i * 13.0));
+    [...MOON_DATA, ...EXTRA_MOONS].forEach((d, k) => add(d, 300 + k * 23.0, this.planets.find((p) => p.name === d.parent)));
     this.planets.forEach((p) => { if (p.parent) p.proxy.parent = p.parent.proxy; });
     this.sun = this.planets[0];
     this.earth = this.planets.find((p) => p.name === 'Earth');
     this.moon = this.planets.find((p) => p.name === 'Moon');
+    this.pluto = this.planets.find((p) => p.name === 'Pluto');
+    this.charon = this.planets.find((p) => p.name === 'Charon');
 
     // Orbit planes of the moons: their planet's equator (Triton tipped over, so it circles backwards)
     this.planets.forEach((m) => {
@@ -316,7 +389,8 @@ export class RealSim {
     // Who can eclipse whom, as in the career: moons darken their planet, the planet and sister moons a moon
     this.planets.forEach((p) => {
       if (p === this.sun) return;
-      p.casters = p.parent ? [p.parent, ...p.parent.moons.filter((m) => m !== p)] : (p.moons || []);
+      const big = (list) => list.slice().sort((a, b) => b.radius - a.radius);
+      p.casters = p.parent ? [p.parent, ...big(p.parent.moons.filter((m) => m !== p))] : big(p.moons || []);
     });
 
     this.plumes = [];
@@ -390,11 +464,30 @@ export class RealSim {
     ui.passiveMarkers = [];
     this.orderedBodies().forEach((p) => ui.createMarkerElement(p.proxy, 'planet'));
 
-    // The pause menu: no new career from here, and a way back to it
-    const newGame = document.getElementById('new-game-btn');
-    if (newGame) newGame.classList.add('hidden');
+    // The pause menu: "Neues Spiel" starts the realistic mode afresh (ship at the start, the clock at now, nothing
+    // landed); it asks once, since where you are is lost. No career difficulty picker from here.
+    const oldBtn = document.getElementById('new-game-btn');
+    if (oldBtn) {
+      const newGame = oldBtn.cloneNode(true);   // without the career's listener
+      oldBtn.replaceWith(newGame);
+      newGame.classList.remove('hidden');
+      let armed = null;
+      newGame.addEventListener('click', () => {
+        if (armed) {
+          window.location.href = `${window.location.pathname}?modus=real`;
+          return;
+        }
+        newGame.textContent = 'Wirklich neu starten?';
+        newGame.classList.add('danger');
+        armed = setTimeout(() => {
+          armed = null;
+          newGame.textContent = 'Neues Spiel';
+          newGame.classList.remove('danger');
+        }, 4000);
+      });
+    }
     const actions = document.querySelector('#pause-screen .pause-actions');
-    if (actions) {
+    if (actions && CAREER_ENABLED) {
       const back = document.createElement('button');
       back.className = 'metal-btn';
       back.textContent = 'Zur Karriere';
@@ -487,6 +580,10 @@ export class RealSim {
       _v.set(r * Math.cos(angle), 0, -r * Math.sin(angle)).applyQuaternion(m.plane);
       m.group.position.copy(m.parent.group.position).add(_v);
     });
+    // The ephemeris gives the centre of the Pluto-Charon pair: Pluto sits 2.100 km off it, towards Charon's far side
+    _v.copy(this.charon.group.position).sub(this.pluto.group.position).multiplyScalar(PLUTO_CHARON_MASS / (1 + PLUTO_CHARON_MASS));
+    this.pluto.group.position.sub(_v);
+    this.charon.group.position.sub(_v);
 
     // Turning: planets by their sidereal day from the prime meridian, moons keep one face to their planet
     this.planets.forEach((p) => {
@@ -499,6 +596,13 @@ export class RealSim {
         return;
       }
       const info = p.info;
+      if (info.lockedTo) {
+        // Its prime meridian on the companion, which it always faces
+        const other = p === this.pluto ? this.charon : null;
+        _v.copy(other.group.position).sub(p.group.position).applyQuaternion(_q.copy(body.tilt.quaternion).invert());
+        body.mesh.rotation.y = Math.atan2(-_v.z, _v.x);
+        return;
+      }
       const W = (info.w0 + (360 * 24 * days) / info.rot) % 360;
       body.mesh.rotation.y = W * DEG;
       if (body.clouds) {
@@ -554,7 +658,7 @@ export class RealSim {
   keepClear() {
     this.planets.forEach((p) => {
       const rel = _w.copy(this.shipPos).sub(p.group.position);
-      const min = p === this.sun ? p.radius * 1.02 : p.radius * 1.0004 + 0.004;
+      const min = p === this.sun ? p.radius * 1.02 : p.reach * 1.0004 + 0.004;
       const d = rel.length();
       if (d < min) {
         rel.multiplyScalar(min / Math.max(d, 1e-9));
@@ -579,7 +683,7 @@ export class RealSim {
       return;
     }
     if (!this.target) {
-      g.hud.toast('Erst ein Ziel wählen: T, R oder die Liste links', 'info');
+      g.hud.toast('Erst ein Ziel wählen: T, R oder die Sternenkarte (N)', 'info');
       return;
     }
     this.startGoto(this.target);
@@ -588,6 +692,10 @@ export class RealSim {
   startGoto(t) {
     const g = this.game;
     const ship = g.ship;
+    if (this.lander.active) {
+      g.hud.toast(this.lander.state === 'landed' ? 'Erst abheben: L' : 'Nicht während der Landung', 'info');
+      return;
+    }
     this.selectTarget(t, false);
     const from = this.shipPos.clone().sub(t.group.position);
     const dist = from.length();
@@ -638,6 +746,10 @@ export class RealSim {
   beforeShip() {
     const g = this.game;
     const ship = g.ship;
+    if (this.lander.active) {
+      this.lander.beforeShip();
+      return;
+    }
     if (!this.goto) return;
     const k = controls.keys;
     if (k.throttleUp || k.throttleDown || k.boost || ship.isDestroyed) {
@@ -767,20 +879,25 @@ export class RealSim {
     this.time += frameTime;
     if (delta > 0) this.days += (delta * RATES[this.rateIndex][0]) / 86400;
     this.updateBodies();
+    this.maps.update(this.days);
 
     if (this.goto) {
       if (delta > 0) this.flyGoto(delta);
+    } else if (this.lander.active) {
+      // Landing, landed or lifting off: pinned over a spot of the turning Moon
+      this.lander.pin(delta);
     } else {
       this.offset.addScaledVector(_v.copy(ship.position).sub(this.lastLocal), L2R * this.driveMult);
     }
     this.lastLocal.copy(ship.position);
     this.shipPos.copy(this.frame.group.position).add(this.offset);
     this.updateDrive();
-    if (!this.goto) this.pickFrame();
-    this.keepClear();
+    if (!this.goto && !this.lander.active) this.pickFrame();
+    if (!this.lander.active) this.keepClear();
     this.toSun.copy(this.shipPos).negate().normalize();
 
     this.syncCamera();
+    this.lander.place();
     this.updateProxies();
     this.lightShip();
     this.updateView(frameTime);
@@ -819,7 +936,8 @@ export class RealSim {
     ss.sunVisibility = vis;
     ss.sunLight.position.copy(local).addScaledVector(this.toSun, 1000);
     ss.sunLight.target.position.copy(local);
-    ss.sunLight.intensity = this.sunPower * vis;
+    const light = sunlightAt(this.shipPos.length() * KM / AU_KM);
+    ss.sunLight.intensity = this.sunPower * vis * light;
 
     let best = null;
     let strength = 0;
@@ -838,7 +956,7 @@ export class RealSim {
     const toSun = _w.copy(best.group.position).negate().normalize();
     const day = THREE.MathUtils.clamp(0.5 + 0.5 * up.dot(toSun), 0, 1);
     fill.color.set(FILL_TINT[best.name] || 0xb0b8c8);
-    fill.intensity = this.sunPower * 1.15 * 0.3 * strength * day;
+    fill.intensity = this.sunPower * 1.15 * 0.3 * strength * day * sunlightAt(best.group.position.length() * KM / AU_KM);
     fill.position.copy(local).addScaledVector(up, -1000);
     fill.target.position.copy(local);
   }
@@ -853,6 +971,15 @@ export class RealSim {
     this.sunVisibility = this.sunVisibilityAt(cam);
     const corona = this.sun.body.corona;
     if (corona) corona.material.opacity = THREE.MathUtils.lerp(1, 0.25, this.sunVisibility);
+
+    // Sunlight by the distance from the Sun (the atmospheres' too)
+    this.planets.forEach((p) => {
+      if (p === this.sun) return;
+      const k = sunlightAt(p.group.position.length() * KM / AU_KM);
+      p.body.uniforms.uLight.value = p.baseLight * k;
+      p.body.uniforms.uSunE.value = p.baseSunE * k;
+    });
+    this.comets.update(this.days, this.time, this.camera, this.renderer);
 
     // Eclipse casters and planetshine, as in the career
     this.planets.forEach((p) => {
@@ -918,7 +1045,9 @@ export class RealSim {
         const delta = d * KM / AU_KM;
         const alpha = Math.acos(THREE.MathUtils.clamp(_w.copy(p.group.position).normalize().dot(_v.normalize()), -1, 1));
         const phase = Math.max(1e-4, (Math.sin(alpha) + (Math.PI - alpha) * Math.cos(alpha)) / Math.PI);
-        const mag = p.H + 5 * Math.log10(Math.max(r * delta, 1e-9)) - 2.5 * Math.log10(phase);
+        const mag = p.comet
+          ? p.comet.M1 + 5 * Math.log10(Math.max(delta, 1e-9)) + p.comet.K1 * Math.log10(Math.max(r, 1e-3))
+          : p.H + 5 * Math.log10(Math.max(r * delta, 1e-9)) - 2.5 * Math.log10(phase);
         const flux = Math.pow(10, -0.4 * (mag - 1));
         lum = Math.min(3, 0.9 * Math.sqrt(flux)) * gain;
         sz = THREE.MathUtils.clamp(1.2 + 2.6 * Math.pow(flux, 0.35), 1.2, 8);
@@ -944,10 +1073,10 @@ export class RealSim {
       switch (e.code) {
         case 'Comma': this.setRate(this.rateIndex - 1); break;
         case 'Period': this.setRate(this.rateIndex + 1); break;
-        case 'Digit0': case 'Numpad0':
-          this.days = daysSinceJ2000();
-          this.rateIndex = REALTIME;
-          g.hud.toast('Jetzt, in Echtzeit', 'info');
+        case 'Digit0': case 'Numpad0': this.resetTime(); break;
+        case 'F2':
+          e.preventDefault();
+          this.toggleClean();
           break;
         case 'Digit5': case 'Numpad5':
           this.showLabels = !this.showLabels;
@@ -958,6 +1087,25 @@ export class RealSim {
     });
   }
 
+  // F2: the outside view with nothing on the screen but space and the ship. From the cockpit it steps outside first;
+  // going back into the cockpit (C) brings the instruments back.
+  toggleClean() {
+    const g = this.game;
+    if (!this.clean && g.ship.cameraMode === 'cockpit') g.ship.cameraMode = 'chase';
+    this.setClean(!this.clean);
+  }
+
+  setClean(on) {
+    this.clean = on;
+    document.body.classList.toggle('clean-view', on);
+  }
+
+  resetTime() {
+    this.days = daysSinceJ2000();
+    this.rateIndex = REALTIME;
+    this.game.hud.toast('Jetzt, in Echtzeit', 'info');
+  }
+
   setRate(i) {
     this.rateIndex = THREE.MathUtils.clamp(i, 0, RATES.length - 1);
     this.game.hud.toast(`Zeitraffer: ${RATES[this.rateIndex][1]}`, 'info');
@@ -966,8 +1114,8 @@ export class RealSim {
   // Sun, then each planet followed by its moons
   orderedBodies() {
     const out = [];
-    this.planets.forEach((p) => {
-      if (p.parent) return;
+    const rank = (p) => BODY_ORDER.indexOf(p.name);
+    this.planets.filter((p) => !p.parent).sort((a, b) => rank(a) - rank(b)).forEach((p) => {
       out.push(p);
       (p.moons || []).slice().sort((a, b) => a.orbit.a - b.orbit.a).forEach((m) => out.push(m));
     });
@@ -984,10 +1132,15 @@ export class RealSim {
       <div class="rs-panel rs-left">
         <div class="rs-title">MASSSTAB 1:1</div>
         <div class="rs-date" id="rs-date"></div>
-        <div class="rs-rate" id="rs-rate"></div>
+        <div class="rs-time">
+          <button class="rs-tbtn" data-rate="-1" title="Langsamer [,]">◀</button>
+          <span class="rs-rate" id="rs-rate"></span>
+          <button class="rs-tbtn" data-rate="1" title="Schneller [.]">▶</button>
+          <button class="rs-tbtn rs-now" data-rate="0" title="Zurück zu jetzt, Echtzeit [0]">JETZT</button>
+        </div>
         <div class="rs-rate" id="rs-drive"></div>
-        <div class="rs-list" id="rs-list"></div>
-        <div class="rs-keys">X Flug zum Ziel · , . Zeitraffer<br>0 jetzt · 5 Namen an/aus</div>
+        <div class="rs-keys"><b>N</b> Sternenkarte · <b>X</b> hinfliegen<br><b>, .</b> Zeit · <b>F2</b> Anzeigen aus</div>
+        <div class="rs-land hidden" id="rs-land"></div>
       </div>
       <div class="rs-panel rs-info" id="rs-info"></div>`;
     document.body.appendChild(root);
@@ -996,24 +1149,19 @@ export class RealSim {
       date: root.querySelector('#rs-date'),
       rate: root.querySelector('#rs-rate'),
       drive: root.querySelector('#rs-drive'),
-      list: root.querySelector('#rs-list'),
       info: root.querySelector('#rs-info'),
+      land: root.querySelector('#rs-land'),
     };
     this.markerShow = new Map();
 
-    // The list of bodies: click selects, double click flies there
-    this.hud.list.innerHTML = this.planets.filter((p) => !p.parent).map((p) => {
-      const moons = (p.moons || []).slice().sort((a, b) => a.orbit.a - b.orbit.a)
-        .map((m) => `<span class="rs-item rs-moon" data-body="${m.name}">${displayName(m.name)}</span>`).join('');
-      return `<div class="rs-row"><span class="rs-item" data-body="${p.name}">${displayName(p.name)}</span>${moons}</div>`;
-    }).join('');
-    this.hud.list.addEventListener('click', (e) => {
-      const el = e.target.closest('[data-body]');
-      if (el) this.selectByName(el.dataset.body);
-    });
-    this.hud.list.addEventListener('dblclick', (e) => {
-      const el = e.target.closest('[data-body]');
-      if (el && this.game.flying()) this.startGoto(this.planets.find((p) => p.name === el.dataset.body));
+    // The time lapse by mouse as well: slower, faster, back to now in real time
+    root.querySelector('.rs-time').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-rate]');
+      if (!b) return;
+      const step = Number(b.dataset.rate);
+      if (step) this.setRate(this.rateIndex + step);
+      else this.resetTime();
+      b.blur();
     });
 
     this.hudTimer = 0;
@@ -1040,6 +1188,8 @@ export class RealSim {
     const g = this.game;
     const cam = this.camera.position;
     // The panels of this mode go with the cockpit: not while walking through the ship or taking photos
+    // Back in the cockpit (C, mouse wheel, standing up) the instruments come back
+    if (this.clean && (g.ship.cameraMode === 'cockpit' || !g.simRunning)) this.setClean(false);
     const show = g.simRunning && !(g.photo && g.photo.active) && !g.onFoot.active;
     this.hud.root.classList.toggle('hidden', !show);
     if (!show) return;
@@ -1075,14 +1225,21 @@ export class RealSim {
     if (this.hudTimer > 0) return;
     this.hudTimer = 0.1;
     const date = dateFromDays(this.days);
-    this.hud.date.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })}`;
-    this.hud.rate.textContent = `Zeitraffer ${RATES[this.rateIndex][1]} · UTC`;
+    this.hud.date.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`;
+    this.hud.rate.textContent = this.rateIndex === REALTIME ? 'Echtzeit' : RATES[this.rateIndex][1];
+    this.hud.rate.classList.toggle('rs-fast', this.rateIndex !== REALTIME);
     this.hud.drive.textContent = this.driveMult > 1.5 ? `Marschantrieb ×${fmtNum(this.driveMult, 0)}` : 'Marschantrieb aus (nah am Boden)';
+    // Landing on the Moon: L, when near enough; lifting off again
+    const ld = this.lander;
+    const landText = ld.state === 'landed' ? '<b>L</b> Abheben · <b>U</b> aufstehen, Bodenluke im Frachtraum'
+      : ld.state === 'descent' ? `Landeanflug · ${fmtDist(Math.max(0, ld.alt - CLEAR - (ld.ready ? ld.hGround : ld.hSite)) / 1000)}`
+        : ld.state === 'ascent' ? 'Steigflug' : ld.canLand() ? '<b>L</b> Auf dem Mond landen' : '';
+    if (landText !== this.landText) {
+      this.landText = landText;
+      this.hud.land.innerHTML = landText;
+      this.hud.land.classList.toggle('hidden', !landText);
+    }
 
-    this.hud.list.querySelectorAll('.rs-item').forEach((el) => {
-      el.classList.toggle('rs-sel', !!this.target && el.dataset.body === this.target.name);
-      el.classList.toggle('rs-frame', !!this.frame && el.dataset.body === this.frame.name);
-    });
 
     const t = this.target;
     if (!t) {

@@ -61,6 +61,8 @@ const ROOM_NAMES = ['BRÜCKE', 'WOHNDECK', 'FRACHTRAUM', 'MASCHINENRAUM'];
 const BRIDGE = { x: 2.3, z0: -7.0, z1: -2.2 };
 const CREW = { x: 2.0, z0: -2.2, z1: 3.0 };
 const CARGO = { x: 3.0, z0: 3.0, z1: 8.6 };
+// The floor hatch in the cargo bay, in the free aisle between the crate rows: the way out for a spacewalk (eva.js)
+export const HATCH = { x: 0, z: 7.55 };
 const ENGINE = { x: 2.0, z0: 8.6, z1: 11.6 };
 const WALL = 0.12;
 const DOOR_W = 0.7;   // half width
@@ -1283,6 +1285,19 @@ export class ShipInterior {
       for (let z = CARGO.z0 + 0.6; z < CARGO.z1; z += 1.15) this.box('plain', room, 0x45484c, Math.min(side * CARGO.x, side * (CARGO.x - 0.14)), Math.max(side * CARGO.x, side * (CARGO.x - 0.14)), 0.28, 0.32, z - 0.02, z + 0.02);
     });
     this.sign('FRACHTRAUM', 'MAX. LAST SIEHE LISTE', [-1.7, 1.45, CARGO.z0 + 0.105], 0, room, 1.2);
+
+    // The floor hatch: a dark frame with hazard trim, the lid with its handle, a green lamp beside it
+    const hx = HATCH.x, hz = HATCH.z, top = FLOOR_Y + 0.012;
+    this.box('plain', room, 0x2e3032, hx - 0.62, hx + 0.62, FLOOR_Y, top, hz - 0.62, hz + 0.62);
+    [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([sx, sz]) => {
+      const a = sx ? [hx + sx * 0.56 - 0.04, hx + sx * 0.56 + 0.04, hz - 0.6, hz + 0.6] : [hx - 0.6, hx + 0.6, hz + sz * 0.56 - 0.04, hz + sz * 0.56 + 0.04];
+      this.box('plain', room, 0xc07a24, a[0], a[1], top, top + 0.006, a[2], a[3]);
+    });
+    this.box('plain', room, 0x6a6e72, hx - 0.46, hx + 0.46, top, top + 0.02, hz - 0.46, hz + 0.46);
+    this.box('plain', room, 0x3a3c3e, hx - 0.18, hx + 0.18, top + 0.02, top + 0.05, hz - 0.03, hz + 0.03);
+    this.box('plain', room, 0x50ff90, hx + 0.66, hx + 0.72, top, top + 0.03, hz - 0.03, hz + 0.03);
+    this.sign('BODENLUKE', 'AUSSTIEG FÜR EVA', [-1.6, 1.45, CARGO.z1 - 0.105], Math.PI, room, 1.1);
+    this.interact('hatch', hx, hz, 1.0, 'Bodenluke: aussteigen (Weltraumspaziergang)', 0);
     this.sign('MASCHINEN', 'HEISSE OBERFLÄCHEN', [0, 1.6, CARGO.z1 - 0.105], Math.PI, room, 0.9);
   }
 

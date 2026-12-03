@@ -202,12 +202,11 @@ export class Spaceship {
     this.orbitRate = 0;
 
     // What the thrusters did this frame, per ship axis as a share of what they can (x right, y up, z forward),
-    // and how hard the rotation jets worked; drives the puffs and the hiss
+    // and how hard the rotation jets worked; drives the puffs
     this.thrustUse = new THREE.Vector3();
     this.rotJets = 0;
     this.lastTurn = { yaw: 0, pitch: 0 };
     this.rcsTimers = { x: 0, y: 0, z: 0, rot: 0 };
-    this.rcsSoundTimer = 0;
     this.limiterActive = false;
     // Near a station: the one the stabilizer flies relative to, and precision mode (set by docking.js)
     this.frameStation = null;
@@ -1198,15 +1197,14 @@ export class Spaceship {
     }
   }
 
-  // Manoeuvring jets made visible and audible: short cold-gas puffs from the hull where they fire, a soft hiss
-  // through the frame. Only for the jets, not the main engine, which has its own plume.
+  // Manoeuvring jets made visible: short cold-gas puffs from the hull where they fire. Silent: a hiss every few
+  // tenths of a second while steering added up to a constant crackle. Only for the jets, not the main engine.
   emitRcs(delta) {
     const fx = this.game && this.game.fx;
     if (!fx || this.isWarping || this.isDocked || this.inAtmosphere) return;
     const use = this.thrustUse;
     const box = this.jetBox;
     const t = this.rcsTimers;
-    let loudest = 0;
 
     // Seen from the pilot's seat the nose jets fire right in front of the glass: there they stay small and faint
     const near = this.cameraMode === 'cockpit' ? 0.45 : 1;
@@ -1227,7 +1225,6 @@ export class Spaceship {
       const s = -Math.sign(use.x);
       puff(s * side, 0, nose, s, 0, 0, ax);
       puff(s * side, 0, tail, s, 0, 0, ax);
-      loudest = Math.max(loudest, ax);
     }
     // Up / down
     const ay = Math.abs(use.y);
@@ -1238,7 +1235,6 @@ export class Spaceship {
       const h = s > 0 ? top : bottom;
       puff(0, h, nose, 0, s, 0, ay);
       puff(0, h, tail, 0, s, 0, ay);
-      loudest = Math.max(loudest, ay);
     }
     // Braking: the nose thrusters blow forward
     t.z -= delta;
@@ -1247,7 +1243,6 @@ export class Spaceship {
       const az = -use.z;
       puff(side * 0.55, 0, nose, 0.25, 0, -1, az);
       puff(-side * 0.55, 0, nose, -0.25, 0, -1, az);
-      loudest = Math.max(loudest, az);
     }
     // Turning: pairs at nose and tail fire against each other
     t.rot -= delta;
@@ -1256,15 +1251,8 @@ export class Spaceship {
       const yawSide = Math.sign(this.lastTurn.yaw) || 1;
       puff(yawSide * side, 0, nose, yawSide, 0, 0, this.rotJets * 0.7);
       puff(-yawSide * side, 0, tail, -yawSide, 0, 0, this.rotJets * 0.7);
-      loudest = Math.max(loudest, this.rotJets * 0.6);
     }
 
-    this.rcsSoundTimer -= delta;
-    if (loudest > 0 && this.rcsSoundTimer <= 0) {
-      this.rcsSoundTimer = 0.11 + Math.random() * 0.06;
-      const pan = THREE.MathUtils.clamp(-use.x * 0.5, -0.6, 0.6);
-      sfx.rcs(loudest, pan);
-    }
   }
 
   emitParticles() {

@@ -6,6 +6,7 @@ import { ShipInterior, INTERIOR_SCALE, FLOOR_Y, SEATED_EYE, WINDOWS } from './sh
 import { GOODS, GOOD_KEYS } from './world';
 import { displayName } from './names';
 import { units, formatSpeed } from './units';
+import { Eva } from './eva';
 
 // Getting out of the pilot seat (U) and walking through the ship while it flies on without anyone at the stick.
 // The ship keeps its course, throttle and autopilot; gravity, pirates, police, planets and moons all carry on.
@@ -89,6 +90,7 @@ export class OnFoot {
     this.savedNear = 0.05;
 
     this.buildHud();
+    this.eva = new Eva(game, this);
   }
 
   buildHud() {
@@ -149,6 +151,7 @@ export class OnFoot {
   }
 
   toggle() {
+    if (this.phase === 'eva') return;
     if (!this.active) this.standUp();
     else if (this.phase === 'lounging') this.leaveSofa();
     else if (this.phase === 'walking') {
@@ -279,6 +282,10 @@ export class OnFoot {
   // Something pulls the pilot back to the controls at once (entering an atmosphere, the ship blowing up)
   forceSit(message) {
     if (!this.active) return;
+    if (this.eva.active) {
+      this.eva.abort();
+      controls.evaMode = false;
+    }
     this.finishSit(true);
     if (message) this.game.hud.toast(message, 'warn');
   }
@@ -291,6 +298,14 @@ export class OnFoot {
     if (!this.active) return;
     if (ship.isDestroyed || ship.isDocked) { this.forceSit(); return; }
     if (g.surface.active) { this.forceSit('Atmosphäreneintritt: Du hechtest zurück in den Pilotensitz!'); return; }
+    this.eva.updateFade(dt);
+    // Outside on the jetpack (or the hatch cycling): the spacewalk runs it all
+    controls.evaMode = this.phase === 'eva';
+    if (this.phase === 'eva') {
+      this.eva.update(dt);
+      controls.walk.jump = this.eva.step === 'space' && controls.walk.jump;
+      return;
+    }
 
     this.updateFelt(dt);
     const look = controls.look;
@@ -490,12 +505,14 @@ export class OnFoot {
   }
 
   use() {
+    if (this.active && this.phase === 'eva') { this.eva.use(); return; }
     if (this.active && this.phase === 'lounging') { this.leaveSofa(); return; }
     if (!this.active || this.phase !== 'walking' || !this.focus) return;
     const g = this.game;
     const ship = g.ship;
     const id = this.focus.id;
     if (id === 'seat') { this.sit(); return; }
+    if (id === 'hatch') { this.eva.start(); return; }
     if (id === 'sofa') {
       if (this.alertKind && this.alertKind !== 'heat') {
         sfx.denied();

@@ -18,6 +18,14 @@ const ELEMENTS = {
   Saturn: [[9.53667594, -0.00125060], [0.05386179, -0.00050991], [2.48599187, 0.00193609], [49.95424423, 1222.49362201], [92.59887831, -0.41897216], [113.66242448, -0.28867794]],
   Uranus: [[19.18916464, -0.00196176], [0.04725744, -0.00004397], [0.77263783, -0.00242939], [313.23810451, 428.48202785], [170.95427630, 0.40805281], [74.01692503, 0.04240589]],
   Neptune: [[30.06992276, 0.00026291], [0.00859048, 0.00005105], [1.77004347, 0.00035372], [-55.12002969, 218.45945325], [44.96476227, -0.32241464], [131.78422574, -0.00508664]],
+  // Dwarf planets and comets for the realistic mode: osculating elements from the JPL Small-Body Database (Pluto
+  // epoch 2016, Ceres and Vesta 2026, Halley 1968, Encke 2025), carried to J2000 by their mean motion. Without the
+  // planets' pull they drift slowly away from the truth, but stay within a few degrees for decades round today.
+  Pluto: [[39.58862939, 0], [0.25183788, 0], [17.14771141, 0], [238.77189282, 144.52354285], [224.00138557, 0], [110.29238405, 0]],
+  Ceres: [[2.76555260, 0], [0.07969230, 0], [10.58802780, 0], [158.74556449, 7827.47005993], [153.54284135, 0], [80.24862682, 0]],
+  Vesta: [[2.36136597, 0], [0.09020374, 0], [7.14392555, 0], [233.74900905, 9920.86064867], [255.16994109, 0], [103.70129327, 0]],
+  Halley: [[17.92863505, 0], [0.96793600, 0], [162.19053004, 0], [237.23068671, 474.21300290], [171.34037867, 0], [59.09894721, 0]],
+  Encke: [[2.21824020, 0], [0.84705771, 0], [11.34200234, 0], [87.33368572, 10896.35992160], [161.29442298, 0], [334.01340586, 0]],
 };
 
 export const AU = 1495.978707;       // game units (1 unit = 100.000 km)
@@ -51,9 +59,13 @@ export function planetPosition(name, days, out = new THREE.Vector3()) {
   let M = (L - peri) % (2 * Math.PI);
   if (M > Math.PI) M -= 2 * Math.PI;
   if (M < -Math.PI) M += 2 * Math.PI;
-  // Kepler's equation, M = E - e sin E, by Newton's method
-  let E = M + e * Math.sin(M);
-  for (let k = 0; k < 6; k++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+  // Kepler's equation, M = E - e sin E, by Newton's method (the start after Danby holds for comets' e near 1 too)
+  let E = M + 0.85 * e * Math.sign(Math.sin(M) || 1);
+  for (let k = 0; k < 40; k++) {
+    const dE = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+    E -= dE;
+    if (Math.abs(dE) < 1e-12) break;
+  }
   const xp = a * (Math.cos(E) - e);
   const yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
   const cw = Math.cos(w), sw = Math.sin(w), cN = Math.cos(node), sN = Math.sin(node), cI = Math.cos(I), sI = Math.sin(I);

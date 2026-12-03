@@ -23,7 +23,7 @@ const DUST_LENGTH = 1300;
 const CHUNKS = 9;
 const CHUNK_REGROW = 150; // seconds
 
-const TAIL_VERTEX = /* glsl */ `
+export const TAIL_VERTEX = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 attribute vec4 aSeed;     // x: phase along the tail, y and z: where across it, w: size and brightness
@@ -63,7 +63,7 @@ void main() {
 }
 `;
 
-const TAIL_FRAGMENT = /* glsl */ `
+export const TAIL_FRAGMENT = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 uniform vec3 uColor;
 uniform float uActivity;
@@ -78,7 +78,7 @@ void main() {
 }
 `;
 
-function comaTexture() {
+export function comaTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const g = c.getContext('2d');

@@ -19,6 +19,25 @@ const DE_NAMES = {
   Callisto: 'Kallisto',
   Enceladus: 'Enceladus',
   Triton: 'Triton',
+  // the realistic mode's further bodies (realBodies.js)
+  Ceres: 'Ceres',
+  Vesta: 'Vesta',
+  Pluto: 'Pluto',
+  Charon: 'Charon',
+  Phobos: 'Phobos',
+  Deimos: 'Deimos',
+  Mimas: 'Mimas',
+  Tethys: 'Tethys',
+  Dione: 'Dione',
+  Rhea: 'Rhea',
+  Iapetus: 'Iapetus',
+  Miranda: 'Miranda',
+  Ariel: 'Ariel',
+  Umbriel: 'Umbriel',
+  Titania: 'Titania',
+  Oberon: 'Oberon',
+  Halley: 'Halley',
+  Encke: 'Encke',
 };
 STATION_DEFS.forEach((d) => { DE_NAMES[d.name] = d.short; });
 

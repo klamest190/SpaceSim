@@ -45,6 +45,7 @@ import { Crew } from './crew';
 import { Rival } from './rival';
 import { Journal } from './journal';
 import { Radio } from './radio';
+import { CAREER_ENABLED } from './modes';
 import './style.css';
 
 const AUTOSAVE_INTERVAL = 15; // seconds
@@ -391,7 +392,8 @@ class Game {
     controls.onPress('v', () => { if (this.flying()) this.ship.launchMissile(); });
     controls.onPress('rmb', () => { if (this.flying()) this.ship.launchMissile(); });
     controls.onPress('k', () => { if (this.flying()) this.ship.dropFlare(); });
-    controls.onPress('l', () => this.heat.vent());
+    // L: in the realistic mode near the Moon it lands (and lifts off again); otherwise the reactor's emergency cooling
+    controls.onPress('l', () => { if (this.real && this.real.lander.handleKey()) return; this.heat.vent(); });
     controls.onPress('p', () => this.photo.toggle());
     // U: out of the seat and through the ship; E (or a click) uses what you look at
     controls.onPress('u', () => this.onFoot.toggle());
@@ -423,7 +425,6 @@ class Game {
     });
 
     controls.onPress('n', () => {
-      if (this.real) return this.hud.toast('Ziele im Realmodus: T, R oder die Liste links', 'info');
       if (!this.paused) this.ui.navMap.toggle();
     });
     controls.onPress('i', () => { if (this.flying() && !this.ui.navMap.isOpen) this.ui.openPause('log'); });
@@ -1500,27 +1501,41 @@ class Game {
   }
 }
 
+// The realistic mode (realSim.js): the career's ship in the true solar system, its world switched off
+function bootRealMode() {
+  document.getElementById('start-screen').classList.add('hidden');
+  const loading = document.createElement('div');
+  loading.className = 'rs-loading';
+  loading.textContent = 'Sonnensystem wird berechnet …';
+  document.body.appendChild(loading);
+  // Let the message paint before the planets are baked
+  setTimeout(() => import('./realSim').then(({ RealSim }) => {
+    const game = new Game({ real: true });
+    const sim = new RealSim(game);
+    sim.start();
+    loading.remove();
+    if (import.meta.env.DEV) {
+      window.__game = game;
+      window.__real = sim;
+    }
+  }), 60);
+}
+
+// While the career is switched off (modes.js) the start screen has one button, and it starts the realistic mode
+function showRealStart() {
+  document.querySelector('#start-screen .tagline').textContent = 'Dein Schiff im echten Sonnensystem: Maßstab 1:1, die Planeten dort, wo sie heute stehen.';
+  ['save-summary', 'new-career-btn'].forEach((id) => document.getElementById(id).classList.add('hidden'));
+  const extra = document.querySelector('#start-screen .start-real');
+  if (extra) extra.classList.add('hidden');
+  const btn = document.getElementById('launch-btn');
+  btn.textContent = 'Starten';
+  btn.addEventListener('click', bootRealMode, { once: true });
+}
+
 window.addEventListener('DOMContentLoaded', () => {
-  // ?modus=real: the solar system 1:1 without the career (realSim.js)
-  if (new URLSearchParams(window.location.search).get('modus') === 'real') {
-    document.getElementById('start-screen').classList.add('hidden');
-    const loading = document.createElement('div');
-    loading.className = 'rs-loading';
-    loading.textContent = 'Sonnensystem wird berechnet …';
-    document.body.appendChild(loading);
-    // Let the message paint before the planets are baked
-    setTimeout(() => import('./realSim').then(({ RealSim }) => {
-      const game = new Game({ real: true });
-      const sim = new RealSim(game);
-      sim.start();
-      loading.remove();
-      if (import.meta.env.DEV) {
-        window.__game = game;
-        window.__real = sim;
-      }
-    }), 60);
-    return;
-  }
+  const modus = new URLSearchParams(window.location.search).get('modus');
+  if (modus === 'real') return bootRealMode();
+  if (!CAREER_ENABLED && modus !== 'karriere') return showRealStart();
   const game = new Game();
   if (import.meta.env.DEV) window.__game = game; // console access while developing
 });

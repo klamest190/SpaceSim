@@ -3834,6 +3834,43 @@ body.on-foot .comm-bezel.idle { display: none; }
 }
 .walk-hint.faded { opacity: 0; }
 
+/* Outside on the jetpack (eva.js): its own HUD instead of the walker's, a visor rim through the helmet */
+.eva-hud { display: none; position: absolute; inset: 0; pointer-events: none; z-index: 12; }
+body.eva .eva-hud { display: block; }
+body.eva .walk-hud, body.eva #rs-hud { display: none !important; }
+.eva-info {
+  position: absolute; left: 22px; top: 54px; font-family: var(--font-vdu, 'VT323', monospace); font-size: 1.15rem;
+  letter-spacing: 0.06em; color: #9dffc4; text-shadow: 0 0 6px rgba(80, 255, 150, 0.45);
+  padding: 2px 10px; background: rgba(0, 12, 6, 0.4);
+}
+.eva-info b { color: #ffb000; font-weight: normal; }
+.eva-info .warn { color: #ffb000; }
+.eva-mark {
+  position: absolute; transform: translate(-50%, -50%); font-family: var(--font-vdu, 'VT323', monospace);
+  font-size: 1rem; letter-spacing: 0.08em; color: #50ff90; white-space: nowrap; padding: 0 6px;
+  border: 1px solid rgba(80, 255, 144, 0.6); background: rgba(0, 12, 6, 0.35);
+}
+.eva-mark.edge { color: #ffb000; border-color: rgba(255, 176, 0, 0.6); }
+/* Through the visor: the gold coating tints the world a little warm, the helmet's inner rim closes the view in
+   a soft oval (darker at the chin, where the neck ring sits), and the curved glass throws back a faint arc.
+   (No blend modes: the HUD is its own stacking context, a multiply would only colour the empty layer.) */
+.eva-visor {
+  display: none; position: absolute; inset: 0; overflow: hidden;
+  background:
+    radial-gradient(ellipse 66% 76% at 50% 46%, transparent 74%, rgba(18, 15, 10, 0.5) 85%, rgba(5, 4, 3, 0.94) 94%, #000 100%),
+    linear-gradient(to bottom, transparent 78%, rgba(0, 0, 0, 0.35) 100%);
+}
+.eva-visor::before { content: ''; position: absolute; inset: 0; background: rgba(255, 186, 84, 0.05); }
+.eva-visor::after {
+  content: ''; position: absolute; left: 9%; right: 9%; top: 5%; height: 82%; border-radius: 50%;
+  border-top: 3px solid rgba(255, 246, 225, 0.07); border-left: 1px solid rgba(255, 246, 225, 0.03);
+  filter: blur(3px);
+}
+body.eva-fp .eva-visor { display: block; }
+.rs-land { margin-top: 8px; padding: 4px 8px; font-size: 1.05rem; color: #ffb000; border-left: 3px solid #ffb000; background: rgba(40, 24, 0, 0.35); }
+.rs-panel .rs-land b { color: #0b1a10; background: #ffb000; padding: 0 5px; border-radius: 2px; font-weight: 700; text-shadow: none; }
+.eva-fade { display: none; position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 60; }
+
 /* Seated: "[E] Aufstehen" beside the sight, as an interaction prompt */
 .stand-prompt {
   position: absolute; top: calc(40% - 12px); left: calc(50% + 96px); z-index: 12; pointer-events: none;
@@ -4321,7 +4358,7 @@ body.cockpit-3d .overhead-flank.right { border-radius: 0 6px 6px 0; }
   color: var(--phosphor-dim);
 }
 
-/* Left column under the comm screen: date and time lapse, then the bodies to pick (moons after their planet) */
+/* Left column under the comm screen: date, time lapse with its buttons, cruise drive, the main keys */
 .rs-left {
   top: 160px;
   left: 14px;
@@ -4339,43 +4376,46 @@ body.cockpit-3d .overhead-flank.right { border-radius: 0 6px 6px 0; }
   color: var(--phosphor-dim);
 }
 
+.rs-rate.rs-fast {
+  color: var(--amber);
+}
+
+.rs-time {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0;
+}
+
+.rs-time .rs-rate {
+  flex: 1;
+  text-align: center;
+}
+
+.rs-tbtn {
+  font-family: var(--font-screen);
+  font-size: 1rem;
+  line-height: 1;
+  padding: 2px 6px;
+  color: var(--phosphor);
+  background: rgba(92, 255, 122, 0.08);
+  border: 1px solid var(--phosphor-faint);
+  cursor: pointer;
+}
+
+.rs-tbtn:hover {
+  background: rgba(92, 255, 122, 0.22);
+}
+
+.rs-tbtn.rs-now {
+  font-size: 0.85rem;
+}
+
 .rs-keys {
   margin-top: 6px;
   color: var(--phosphor-dim);
   font-size: 0.95rem;
   line-height: 1.1;
-}
-
-.rs-list {
-  margin-top: 6px;
-  border-top: 1px solid var(--phosphor-faint);
-  padding-top: 4px;
-}
-
-.rs-row {
-  line-height: 1.2;
-}
-
-.rs-item {
-  cursor: pointer;
-  padding: 0 3px;
-}
-
-.rs-item:hover {
-  background: var(--phosphor-faint);
-}
-
-.rs-item.rs-moon {
-  font-size: 0.9rem;
-  color: var(--phosphor-dim);
-}
-
-.rs-item.rs-sel {
-  color: var(--amber);
-}
-
-.rs-item.rs-frame {
-  text-decoration: underline;
 }
 
 /* Right: what the target really is */
@@ -4395,4 +4435,159 @@ body.cockpit-3d .overhead-flank.right { border-radius: 0 6px 6px 0; }
   margin-top: 6px !important;
   color: var(--phosphor-dim);
   font-size: 0.98rem;
+}
+
+/* Realistic mode: no career standing on the screen */
+body.real-mode .status-strip {
+  display: none;
+}
+
+/* F2 in the realistic mode: the outside view with nothing on the screen */
+body.clean-view #hud,
+body.clean-view #hud *,
+body.clean-view #rs-hud,
+body.clean-view #rs-hud *,
+body.clean-view #photo-hint {
+  visibility: hidden !important;
+}
+
+/* The star map of the realistic mode (N) */
+.sm-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 4, 2, 0.55);
+  font-family: var(--font-screen);
+  color: var(--phosphor);
+  text-shadow: 0 0 5px rgba(92, 255, 122, 0.35);
+}
+
+.sm-screen.hidden {
+  display: none;
+}
+
+.sm-frame {
+  display: flex;
+  flex-direction: column;
+  width: min(1240px, 94vw);
+  height: min(780px, 90vh);
+  padding: 10px 14px 14px;
+  background: radial-gradient(ellipse at 40% 50%, rgba(6, 22, 12, 0.96), rgba(2, 8, 4, 0.97));
+  border: 1px solid var(--phosphor-faint);
+  box-shadow: 0 0 0 3px rgba(20, 24, 22, 0.9), 0 0 40px rgba(0, 0, 0, 0.8), inset 0 0 60px rgba(92, 255, 122, 0.05);
+}
+
+.sm-head {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--phosphor-faint);
+}
+
+.sm-title {
+  font-size: 1.5rem;
+  letter-spacing: 0.08em;
+}
+
+.sm-date {
+  font-size: 1.25rem;
+  color: var(--amber);
+  text-shadow: 0 0 5px rgba(255, 176, 0, 0.45);
+}
+
+.sm-hint {
+  margin-left: auto;
+  color: var(--phosphor-dim);
+  font-size: 1rem;
+}
+
+.sm-body {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  min-height: 0;
+  padding-top: 8px;
+}
+
+.sm-map {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.sm-side {
+  width: 290px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 1.1rem;
+}
+
+.sm-info p {
+  line-height: 1.2;
+}
+
+.sm-info b {
+  font-weight: 400;
+  color: var(--amber);
+}
+
+.sm-name {
+  font-size: 1.5rem;
+  color: var(--amber);
+  letter-spacing: 0.05em;
+}
+
+.sm-dim {
+  color: var(--phosphor-dim);
+}
+
+.sm-moons {
+  width: 290px;
+  height: 260px;
+  border: 1px solid var(--phosphor-faint);
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.sm-moons.hidden {
+  display: none;
+}
+
+.sm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sm-chip {
+  padding: 1px 7px;
+  border: 1px solid var(--phosphor-faint);
+  cursor: pointer;
+  font-size: 1rem;
+}
+
+.sm-chip:hover {
+  background: rgba(92, 255, 122, 0.18);
+}
+
+.sm-chip.sm-host {
+  border-color: var(--phosphor-dim);
+}
+
+.sm-chip.sm-sel {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.sm-go {
+  margin-top: auto;
+}
+
+.sm-keys {
+  color: var(--phosphor-dim);
+  font-size: 0.95rem;
 }
