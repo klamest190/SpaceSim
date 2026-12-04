@@ -19,6 +19,8 @@ import { RealComets } from './realComets';
 import { MoonSurface, CLEAR } from './moonSurface';
 import { CAREER_ENABLED } from './modes';
 import { assignGravity, groundRadius, OrbitView } from './realGravity';
+import { RealCrafts, CRAFT_FRAME_KM } from './realCraft';
+import { OrbitPlanner } from './orbitPlanner';
 
 // The realistic mode: the career's own ship (cockpit, instruments, lasers, missiles, walking through it, all of it)
 // in the real solar system, 1:1. No stations, no other ships, no pirates, no missions: the Sun, the eight planets and
@@ -226,6 +228,13 @@ function moonOrbitPole(days, out) {
   return out.set(Math.sin(i) * Math.sin(node), Math.cos(i), Math.sin(i) * Math.cos(node));
 }
 
+function fmtSecondsShort(s) {
+  if (s < 120) return `${Math.max(0, Math.round(s))} s`;
+  if (s < 7200) return `${Math.round(s / 60)} min`;
+  if (s < 2 * 86400) return `${fmtNum(s / 3600, 1)} h`;
+  return `${fmtNum(s / 86400, 1)} Tagen`;
+}
+
 function fmtNum(n, digits = 0) {
   return n.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
@@ -300,6 +309,8 @@ export class RealSim {
     this.buildBodies();
     this.buildPoints();
     this.orbitView = new OrbitView(this, KM);
+    // Orbit planning: manoeuvre nodes and the flight to the Moon (the star map's page BAHN)
+    this.planner = new OrbitPlanner(this, KM);
     this.comets = new RealComets(this, this.planets.filter((p) => p.comet), { km: KM, toReal: TO_REAL });
     // The true faces of the bodies (spacecraft maps), loaded in the background
     this.maps = new RealMaps(this);
@@ -310,6 +321,9 @@ export class RealSim {
     this.updateBodies();
     assignGravity(this.planets, this.sun, KM);
     // The star map on N takes the place of the career's nav computer
+    // The real spacecraft: ISS, Tiangong, Hubble, James Webb, GPS and the geostationary ring
+    this.crafts = new RealCrafts(this, { km: KM, l2r: L2R });
+    this.crafts.update();
     this.starMap = new StarMap(this, { km: KM, toReal: TO_REAL });
     this.lander = new MoonSurface(this, { km: KM, l2r: L2R });
     game.ui.navMap = this.starMap;
@@ -690,6 +704,12 @@ export class RealSim {
       this.pickGravityFrame();
       return;
     }
+    // Close to a spacecraft the ship moves with it (it is what the ship flies relative to)
+    const craft = this.crafts.nearest(CRAFT_FRAME_KM * (this.frame && this.frame.isCraft ? 1.1 : 1));
+    if (craft) {
+      this.setFrame(craft.craft);
+      return;
+    }
     let best = this.sun;
     let bestScore = Infinity;
     this.planets.forEach((p) => {
@@ -719,16 +739,25 @@ export class RealSim {
         bestSoi = p.soi;
       }
     });
+    // Out of every field (James Webb at L2): beside a spacecraft the ship moves with it, without a pull
+    if (best === this.sun) {
+      const craft = this.crafts.nearest(CRAFT_FRAME_KM * (this.frame && this.frame.isCraft ? 1.1 : 1));
+      if (craft) best = craft.craft;
+    }
     if (best === this.frame) return;
     const old = this.frame;
-    if (old && old !== this.sun && best !== this.sun) {
+    if (old && old.isCraft) {
+      // Moving with a spacecraft: its own velocity over Earth carries over
+      if (best === this.earth) this.vel.copy(old.vel);
+      else this.vel.set(0, 0, 0);
+    } else if (old && old !== this.sun && best !== this.sun && !best.isCraft) {
       this.vel.add(this.bodyVelocity(old, best, this.frameShift || (this.frameShift = new THREE.Vector3())));
     } else {
       this.vel.set(0, 0, 0);
     }
     this.holdBurn = null;
     this.setFrame(best);
-    if (!old || this.settleOrbit) return;
+    if (!old || this.settleOrbit || old.isCraft || best.isCraft) return;
     const name = displayName(best === this.sun ? old.name : best.name);
     this.game.hud.toast(best === this.sun ? `Schwerefeld von ${name} verlassen · Marschantrieb` : `Im Schwerefeld von ${name}`, 'info');
   }
@@ -903,11 +932,15 @@ export class RealSim {
     this.selectTarget(t, false);
     const from = this.shipPos.clone().sub(t.group.position);
     const dist = from.length();
-    const endDist = t.radius * (t === this.sun ? 8 : t.data.rings ? 4.2 : 3.2);
+    // A spacecraft: stop a few lengths off it, in front of its docking port if it has one
+    const port = t.isCraft ? this.crafts.ensureModel(t).userData.port : null;
+    const endDist = t.isCraft ? Math.max(t.radius * 12, 0.003) : t.radius * (t === this.sun ? 8 : t.data.rings ? 4.2 : 3.2);
     // Arrive on the day side, a little round from the line to the Sun (on the side we come from), so the body
     // shows as a broad lit gibbous with its terminator in view
     const endDir = from.clone().normalize();
-    if (t !== this.sun) {
+    if (port) {
+      endDir.copy(port.axis).applyQuaternion(t.quat);
+    } else if (t !== this.sun) {
       const toSun = t.group.position.clone().negate().normalize();
       const side = from.clone().projectOnPlane(toSun);
       if (side.lengthSq() < 1e-8 * from.lengthSq()) side.crossVectors(toSun, _Y);
@@ -940,10 +973,12 @@ export class RealSim {
   }
 
   endGoto(message) {
+    const to = this.goto && this.goto.target;
     this.goto = null;
     this.game.ship.realCruise = false;
-    // With true gravity the flight ends on a circular orbit, not hanging still over the body
-    this.settleOrbit = this.gravityOn;
+    // With true gravity the flight ends on a circular orbit, not hanging still over the body; beside a spacecraft
+    // the ship flies on with it
+    this.settleOrbit = this.gravityOn && !(to && to.isCraft);
     if (message) this.game.hud.toast(message, 'info');
   }
 
@@ -958,11 +993,22 @@ export class RealSim {
       return;
     }
     const k = controls.keys;
-    if (!this.goto && this.gravityLive()) {
+    const live = !this.goto && this.gravityLive();
+    if (live) ship.orbitalThrust = ORBIT_THRUST;
+    // Beside a spacecraft: stabilizer, engines and precision mode as it needs; docked, the ship is held at the port
+    this.crafts.proximity(live, ORBIT_THRUST, !this.goto);
+    if (this.crafts.docked) {
+      controls.mouseDelta.x = 0;
+      controls.mouseDelta.y = 0;
+      return;
+    }
+    if (live) {
+      // The last second of a planned burn at gentler push, so it ends on the mark
+      ship.orbitalThrust *= this.planner.throttle();
       // Falling freely: the engines push only while their keys are held (W ramps up, letting go cuts them), at
-      // orbital strength; otherwise the ship coasts on its orbit
-      ship.orbitalThrust = ORBIT_THRUST;
-      if ((!k.throttleUp && !k.throttleDown) || (k.throttleUp && ship.throttle < 0) || (k.throttleDown && ship.throttle > 0)) ship.throttle = 0;
+      // orbital strength; otherwise the ship coasts on its orbit. Holding still beside a spacecraft (stabilizer on)
+      // the throttle sets the approach speed instead, as in the career.
+      if (!ship.frameOverride && ((!k.throttleUp && !k.throttleDown) || (k.throttleUp && ship.throttle < 0) || (k.throttleDown && ship.throttle > 0))) ship.throttle = 0;
       const thrusting = k.throttleUp || k.throttleDown || k.boost || k.strafeLeft || k.strafeRight;
       if (thrusting && this.holdBurn) {
         this.holdBurn = null;
@@ -1017,7 +1063,12 @@ export class RealSim {
   }
 
   selectByName(name) {
-    this.selectTarget(this.planets.find((p) => p.name === name));
+    this.selectTarget(this.findBody(name));
+  }
+
+  // A body or spacecraft by name
+  findBody(name) {
+    return this.planets.find((p) => p.name === name) || this.crafts.list.find((c) => c.name === name);
   }
 
   shipForward(out = new THREE.Vector3()) {
@@ -1027,7 +1078,7 @@ export class RealSim {
   // T: the bodies ordered by how close they are to the crosshair, one after the other
   cycleTarget() {
     const fwd = this.shipForward();
-    const list = this.planets.slice().sort((a, b) => this.dirTo(b).dot(fwd) - this.dirTo(a).dot(fwd));
+    const list = this.planets.concat(this.crafts.targetable()).sort((a, b) => this.dirTo(b).dot(fwd) - this.dirTo(a).dot(fwd));
     const i = list.indexOf(this.target);
     this.selectTarget(i < 0 ? list[0] : list[(i + 1) % list.length]);
   }
@@ -1054,6 +1105,17 @@ export class RealSim {
       if (along > 0 && to.lengthSq() - along * along < p.radius * p.radius && along < nearest) {
         nearest = along;
         onDisc = p;
+      }
+    });
+    // Spacecraft are points: the one nearest the line, unless a body's disc in front of it covers the crosshair
+    this.crafts.targetable().forEach((c) => {
+      const to = _w.copy(c.group.position).sub(this.shipPos);
+      const dist = to.length();
+      const dot = to.dot(fwd) / dist;
+      if (dot > bestDot && !(onDisc && dist > nearest)) {
+        bestDot = dot;
+        best = c;
+        if (onDisc && dot > Math.cos(AIM_CONE * 0.3)) onDisc = null;
       }
     });
     return onDisc || best;
@@ -1086,7 +1148,10 @@ export class RealSim {
       units.speedMult = 1;
       return;
     }
-    const { alt } = this.nearestSurface();
+    let { alt } = this.nearestSurface();
+    // A spacecraft close by counts like the ground: the drive eases off before it
+    const near = this.crafts.nearest(5000);
+    if (near) alt = Math.min(alt, near.km / KM);
     const altM = Math.max(0, alt) * KM * 1000;
     this.driveMult = Math.max(1, (altM * CRUISE_SHARE) / (CRUISE_REF * LOCAL_M));
     units.speedMult = this.driveMult;
@@ -1108,6 +1173,7 @@ export class RealSim {
     this.time += frameTime;
     if (delta > 0) this.days += (delta * RATES[this.rateIndex][0]) / 86400;
     this.updateBodies();
+    this.crafts.update();
     this.maps.update(this.days);
 
     if (this.goto) {
@@ -1121,6 +1187,7 @@ export class RealSim {
         // The ship's own push this frame goes into its orbit; its world falls along with it, so in that world it
         // is at rest again. Then the fall itself, as fast as the time lapse runs (real time when stopped).
         this.pushing = ship.velocity.lengthSq() > 1e-12;
+        this.planner.onPush(ship.velocity, L2R);
         this.vel.addScaledVector(ship.velocity, L2R);
         ship.velocity.set(0, 0, 0);
         if (this.holdBurn) this.steerHold(delta);
@@ -1129,9 +1196,12 @@ export class RealSim {
     }
     this.lastLocal.copy(ship.position);
     this.shipPos.copy(this.frame.group.position).add(this.offset);
+    // Docked at a station: held at its port
+    this.crafts.pinDocked();
     this.updateDrive();
     if (!this.goto && !this.lander.active) this.pickFrame();
     if (!this.lander.active) this.keepClear();
+    if (!this.goto && !this.lander.active) this.crafts.contact(frameTime);
     // Lifting off the Moon, arriving from a long flight or switching gravity on: straight onto a circular orbit
     if (this.wasLanding && !this.lander.active) this.settleOrbit = this.gravityOn;
     this.wasLanding = this.lander.active;
@@ -1149,11 +1219,13 @@ export class RealSim {
     this.syncCamera();
     this.lander.place();
     this.updateProxies();
+    this.crafts.place();
     this.lightShip();
     this.updateView(frameTime);
     this.updateHud(frameTime);
     const show = g.simRunning && !this.clean && !(g.photo && g.photo.active) && !g.onFoot.active;
     this.orbitView.update(frameTime, live && g.simRunning, show);
+    this.planner.update(frameTime, show);
   }
 
   syncCamera() {
@@ -1355,6 +1427,19 @@ export class RealSim {
     document.body.classList.toggle('clean-view', on);
   }
 
+  // The Moon relative to Earth on a date (units of this mode)
+  moonRel(days, out) {
+    return moonGeocentric(days, out);
+  }
+
+  // Before a planned burn the time lapse steps down, a step at a time, to real time at the burn
+  slowForBurn(tStart) {
+    const rate = RATES[this.rateIndex][0];
+    if (rate <= 1 || tStart > rate * 8 + 20) return;
+    this.rateIndex = Math.max(REALTIME, this.rateIndex - 1);
+    this.game.hud.toast(`Zeitraffer: ${RATES[this.rateIndex][1]} · Manöver in ${fmtSecondsShort(tStart)}`, 'info');
+  }
+
   resetTime() {
     this.days = daysSinceJ2000();
     this.rateIndex = REALTIME;
@@ -1373,6 +1458,7 @@ export class RealSim {
     this.planets.filter((p) => !p.parent).sort((a, b) => rank(a) - rank(b)).forEach((p) => {
       out.push(p);
       (p.moons || []).slice().sort((a, b) => a.orbit.a - b.orbit.a).forEach((m) => out.push(m));
+      if (p === this.earth && this.crafts) this.crafts.list.filter((c) => c.major).forEach((c) => out.push(c));
     });
     return out;
   }
@@ -1475,6 +1561,18 @@ export class RealSim {
       if (discPx > h * 0.25) showLabel = false;
       this.markerShow.set(p.proxy, showLabel);
     });
+    // The big spacecraft: named when clear of Earth on screen, in front, not too far, not filling the view
+    const earthS = screen.get(this.earth);
+    this.crafts.list.forEach((c) => {
+      if (!c.major) return;
+      _v.copy(c.group.position).project(this.camera);
+      const d = c.group.position.distanceTo(cam);
+      let showLabel = this.showLabels && _v.z < 1 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1 && d * KM < 2e6;
+      if (showLabel && c.def.id !== 'jwst') showLabel = Math.hypot((_v.x * 0.5 + 0.5) * w - earthS.x, (-_v.y * 0.5 + 0.5) * h - earthS.y) > 26;
+      if (showLabel && this.hiddenBehind(c, d)) showLabel = false;
+      if (showLabel && d * KM < 0.4) showLabel = false;
+      this.markerShow.set(c.proxy, showLabel);
+    });
 
     // The panels a few times a second
     this.hudTimer -= frameTime;
@@ -1505,6 +1603,10 @@ export class RealSim {
       return;
     }
     this.hud.info.classList.remove('hidden');
+    if (t.isCraft) {
+      this.hud.info.innerHTML = this.crafts.infoHtml(t, fmtDist);
+      return;
+    }
     const d = t.group.position.distanceTo(this.shipPos);
     const km = d * KM;
     const ang = 2 * Math.asin(Math.min(1, t.radius / d));

@@ -50,6 +50,8 @@ export class CombatHUD {
     // Flight path marker: where the ship is really going (relative to the local planet), the ring with wings;
     // when it drifts backwards the crossed ring shows where it is coming from
     this.vel = el('div', 'vel-marker hidden', layer, '<i></i>');
+    // The realistic mode's planned burn: where to point the nose (a blue ring with a cross)
+    this.burn = el('div', 'burn-marker hidden', layer, '<i></i>');
     this.velShown = false;
     this.lock = el('div', 'lock-diamond hidden', layer);
     this.lockFill = el('div', 'lock-fill', this.lock);
@@ -165,9 +167,16 @@ export class CombatHUD {
       this.updatePip(ship, camera);
       this.updateWaypoint(ship, camera, missions);
       this.updateVelocity(ship, camera);
-    } else if (this.velShown) {
-      this.vel.classList.add('hidden');
-      this.velShown = false;
+      this.updateBurn(camera);
+    } else {
+      if (this.velShown) {
+        this.vel.classList.add('hidden');
+        this.velShown = false;
+      }
+      if (this.burnShown) {
+        this.burn.classList.add('hidden');
+        this.burnShown = false;
+      }
     }
 
     // Fading things
@@ -274,6 +283,27 @@ export class CombatHUD {
     if (show !== this.velShown) {
       this.vel.classList.toggle('hidden', !show);
       this.velShown = show;
+    }
+  }
+
+  updateBurn(camera) {
+    const real = this.game.real;
+    const dir = real && real.planner.burnDir;
+    let show = false;
+    if (dir) {
+      const p = this.project(rel.copy(dir).multiplyScalar(800).add(camera.position), camera);
+      if (this.onScreen(p, -10)) {
+        this.burn.style.transform = `translate(${p.x.toFixed(0)}px, ${p.y.toFixed(0)}px)`;
+        show = true;
+      } else {
+        // Behind or off the screen: an arrow at the edge shows which way to turn
+        const ai = this.edgeArrows.findIndex((a) => !a.shown);
+        if (ai >= 0) this.placeArrow(this.edgeArrows[ai], p, '#4fd2ff');
+      }
+    }
+    if (show !== this.burnShown) {
+      this.burn.classList.toggle('hidden', !show);
+      this.burnShown = show;
     }
   }
 

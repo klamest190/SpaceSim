@@ -215,6 +215,10 @@ export class Spaceship {
     // of their power (0 = off), and the true velocity over the body below (ship units/s) for the speed readouts
     this.orbitalThrust = 0;
     this.orbitVelocity = null;
+    // Next to a real spacecraft (realCraft.js): the velocity the stabilizer holds instead (its velocity relative to
+    // the ship's falling world), and the top speed in precision mode before its docking port
+    this.frameOverride = null;
+    this.dockSpeed = 0;
 
     // Apply stats from current upgrades
     this.applyUpgrades();
@@ -372,7 +376,7 @@ export class Spaceship {
   speedLimit() {
     const ps = this.game && this.game.shipSystems;
     const limit = this.maxSpeed * (0.45 + 0.55 * this.systems.engine) * (this.speedScale || 1) * (ps ? ps.speedMult() : 1);
-    return this.dockingMode ? Math.min(limit, DOCK_SPEED) : limit;
+    return this.dockingMode ? Math.min(limit, this.dockSpeed || DOCK_SPEED) : limit;
   }
 
   // Share of reactor power in a system (shipSystems.js): 0.5 starved, 1 even split, 1.5 full
@@ -794,6 +798,10 @@ export class Spaceship {
   updateReferenceFrame(solarSystem) {
     this.frameVelocity.set(0, 0, 0);
     this.frameStation = null;
+    if (this.frameOverride) {
+      this.frameVelocity.copy(this.frameOverride);
+      return;
+    }
     if (!solarSystem) return;
     // Close to a station the stabilizer flies relative to it, turning with its orbit like the docking corridor
     const station = approachStation(this, solarSystem);
@@ -1149,7 +1157,7 @@ export class Spaceship {
     const use = this.thrustUse;
 
     // In free fall (realistic mode, true gravity) the stabilizer holds no speed: the orbit is the ship's rest
-    if (this.flightAssist && !this.orbitalThrust) {
+    if (this.flightAssist && (!this.orbitalThrust || this.frameOverride)) {
       const targetSpeed = this.boosting ? limit * BOOST_SPEED : this.throttle * limit;
       // Wanted velocity relative to the local planet, plus the fading push of a station departure
       const want = _e.copy(fwd).multiplyScalar(targetSpeed).addScaledVector(right, strafe * limit * 0.4).addScaledVector(up, lift * limit * 0.4);

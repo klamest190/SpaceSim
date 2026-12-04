@@ -420,6 +420,10 @@ class Game {
 
     controls.onPress('g', () => {
       if (!this.simRunning || this.ship.isDestroyed || this.ui.navMap.isOpen || this.paused) return;
+      if (this.real) {
+        if (!this.real.crafts.undock()) this.hud.toast('Nicht angedockt: mit der Nase langsam in den Andockring der ISS oder von Tiangong', 'info');
+        return;
+      }
       if (this.ship.isDocked) this.undockShip();
       else if (this.dockableStation) this.dockShip();
     });
@@ -1108,7 +1112,7 @@ class Game {
     const el = this.flightInfo;
     if (!el) return;
     const ship = this.ship;
-    const text = ship.isDocked || ship.isDestroyed ? null : (!this.surface.active && this.aero.infoText()) || (this.real ? this.real.orbitView.info : this.trajectory.info);
+    const text = ship.isDocked || ship.isDestroyed ? null : (!this.surface.active && this.aero.infoText()) || (this.real ? this.real.planner.info || this.real.orbitView.info : this.trajectory.info);
     if (text === this.flightInfoShown) return;
     this.flightInfoShown = text;
     el.classList.toggle('hidden', !text);

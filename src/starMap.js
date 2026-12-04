@@ -68,6 +68,7 @@ export class StarMap {
     this.zoom = 1;
     this.focus = null;              // the body the map is zoomed in on (null: the Sun)
     this.centre = new THREE.Vector3();   // where the map is centred now, relative to the Sun (eases to the focus)
+    this.tab = 'sys';                    // 'sys': the solar system; 'orbit': the orbit planner (Tab switches)
     this.build();
   }
 
@@ -79,7 +80,8 @@ export class StarMap {
         <div class="sm-head">
           <span class="sm-title">STERNENKARTE</span>
           <span class="sm-date"></span>
-          <span class="sm-hint">Klick: Ziel markieren · Doppelklick / Enter: hinfliegen · Mausrad: zoomen · ↑ ↓ blättern · N schließen</span>
+          <span class="sm-tabs"><span class="sm-tab sm-on" data-tab="sys">SONNENSYSTEM</span><span class="sm-tab" data-tab="orbit">BAHN</span></span>
+          <span class="sm-hint"></span>
         </div>
         <div class="sm-body">
           <canvas class="sm-map"></canvas>
@@ -89,6 +91,7 @@ export class StarMap {
             <div class="sm-chips"></div>
             <button class="metal-btn sm-go">Hinfliegen [Enter]</button>
             <div class="sm-keys">, . Zeitraffer · 0 jetzt · 5 Namen im All an/aus</div>
+            <div class="sm-plan hidden"></div>
           </div>
         </div>
       </div>`;
@@ -99,6 +102,21 @@ export class StarMap {
     this.moonCanvas = root.querySelector('.sm-moons');
     this.info = root.querySelector('.sm-info');
     this.chips = root.querySelector('.sm-chips');
+    this.hint = root.querySelector('.sm-hint');
+    this.plan = root.querySelector('.sm-plan');
+    this.sysSide = ['.sm-info', '.sm-moons', '.sm-chips', '.sm-go', '.sm-keys'].map((q) => root.querySelector(q));
+    this.sim.planner.buildPanel(this.plan);
+    this.sim.planner.onEdit = () => this.draw();
+    root.querySelector('.sm-tabs').addEventListener('click', (e) => {
+      const t = e.target.closest('[data-tab]');
+      if (t) this.setTab(t.dataset.tab);
+    });
+    // Tab: between the solar system and the orbit planner
+    window.addEventListener('keydown', (e) => {
+      if (!this.isOpen || e.code !== 'Tab') return;
+      e.preventDefault();
+      this.setTab(this.tab === 'sys' ? 'orbit' : 'sys');
+    });
 
     const pick = (items, canvas, e) => {
       const r = canvas.getBoundingClientRect();
@@ -110,21 +128,45 @@ export class StarMap {
       });
       return best;
     };
+    const planning = (canvas) => canvas === this.canvas && this.tab === 'orbit';
     [[this.canvas, () => this.items], [this.moonCanvas, () => this.moonItems]].forEach(([canvas, items]) => {
       canvas.addEventListener('mousemove', (e) => {
+        if (planning(canvas)) {
+          const r = canvas.getBoundingClientRect();
+          const x = e.clientX - r.left, y = e.clientY - r.top;
+          canvas.style.cursor = this.sim.planner.mapPts.some((p) => Math.hypot(p.x - x, p.y - y) < 22) ? 'crosshair' : 'default';
+          return;
+        }
         const p = pick(items(), canvas, e);
         if (p !== this.hover) { this.hover = p; this.draw(); }
         canvas.style.cursor = p ? 'pointer' : 'default';
       });
       canvas.addEventListener('mouseleave', () => { this.hover = null; this.draw(); });
-      canvas.addEventListener('click', (e) => { const p = pick(items(), canvas, e); if (p) this.choose(p); });
-      canvas.addEventListener('dblclick', (e) => { const p = pick(items(), canvas, e); if (p) { this.choose(p, true); this.warp(); } });
+      canvas.addEventListener('click', (e) => {
+        if (planning(canvas)) {
+          const r = canvas.getBoundingClientRect();
+          if (this.sim.planner.mapClick(e.clientX - r.left, e.clientY - r.top)) this.draw();
+          return;
+        }
+        const p = pick(items(), canvas, e);
+        if (p) this.choose(p);
+      });
+      canvas.addEventListener('dblclick', (e) => {
+        if (planning(canvas)) return;
+        const p = pick(items(), canvas, e);
+        if (p) { this.choose(p, true); this.warp(); }
+      });
     });
     // The wheel zooms in on the body nearest the pointer, out back to the whole system
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       e.stopPropagation();
       const k = Math.exp(-Math.max(-300, Math.min(300, e.deltaY)) * 0.0025);
+      if (this.tab === 'orbit') {
+        this.sim.planner.mapWheel(k);
+        this.draw();
+        return;
+      }
       const zoom = THREE.MathUtils.clamp(this.zoom * k, 1, MAX_ZOOM);
       if (k > 1) {
         const r = this.canvas.getBoundingClientRect();
@@ -143,7 +185,7 @@ export class StarMap {
     }, { passive: false });
     this.chips.addEventListener('click', (e) => {
       const el = e.target.closest('[data-body]');
-      if (el) this.choose(this.sim.planets.find((p) => p.name === el.dataset.body));
+      if (el) this.choose(this.sim.findBody(el.dataset.body));
     });
     this.chips.addEventListener('dblclick', (e) => { if (e.target.closest('[data-body]')) this.warp(); });
     root.querySelector('.sm-go').addEventListener('click', () => this.warp());
@@ -166,6 +208,7 @@ export class StarMap {
     if (this.isOpen || !this.canOpen()) return;
     this.isOpen = true;
     this.root.classList.remove('hidden');
+    this.setTab(this.tab, true);
     document.exitPointerLock();
     this.layout();
     spaceAudio.playBeep();
@@ -186,8 +229,22 @@ export class StarMap {
     this.choose(list[((i < 0 ? 0 : i + dir) + list.length) % list.length]);
   }
 
+  setTab(tab, quiet = false) {
+    this.tab = tab;
+    this.root.querySelectorAll('.sm-tab').forEach((t) => t.classList.toggle('sm-on', t.dataset.tab === tab));
+    const orbit = tab === 'orbit';
+    this.sysSide.forEach((el) => el.classList.toggle('sm-off', orbit));
+    this.plan.classList.toggle('hidden', !orbit);
+    this.hint.textContent = orbit
+      ? 'Klick auf die Bahn: Manöver setzen · Mausrad: zoomen · Tab: Sternenkarte · N schließen'
+      : 'Klick: Ziel markieren · Doppelklick / Enter: hinfliegen · Mausrad: zoomen · ↑ ↓ blättern · Tab: Bahn · N schließen';
+    if (!quiet) spaceAudio.playBeep();
+    this.draw();
+  }
+
   // Enter, double click, the button: fly to the marked body
   warp() {
+    if (this.tab === 'orbit') return;
     const t = this.sim.target;
     if (!t || !this.game.flying()) return;
     this.close();
@@ -267,6 +324,12 @@ export class StarMap {
     const cx = w / 2, cy = h / 2;
     const R = Math.min(w, h) / 2 - 26;
     const date = new Date(Date.UTC(2000, 0, 1, 12) + sim.days * 86400000);
+    if (this.tab === 'orbit') {
+      this.dateEl.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`;
+      sim.planner.drawMap(ctx, w, h);
+      sim.planner.updatePanel();
+      return;
+    }
     this.dateEl.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`;
 
     ctx.clearRect(0, 0, w, h);
@@ -323,7 +386,7 @@ export class StarMap {
     // The Sun and the planets where they are now
     this.items = [];
     // The planet the ship is at (within a tenth of an AU), if any
-    const host = sim.frame ? (sim.frame.parent || sim.frame) : null;
+    const host = sim.frame ? (sim.frame.host || sim.frame.parent || sim.frame) : null;
     this.here = host && host !== sim.sun && host.group.position.distanceTo(sim.shipPos) * this.km < 0.1 * AU_KM ? host : null;
     const rel = new THREE.Vector3();
     [sim.sun, ...planets].forEach((p) => {
@@ -453,12 +516,12 @@ export class StarMap {
   drawSide() {
     const sim = this.sim;
     const t = sim.target;
-    const host = t ? (t.parent || t) : null;
+    const host = t ? (t.host || t.parent || t) : null;
     if (!t) {
       this.info.innerHTML = '<p class="sm-dim">Kein Ziel markiert. Klicke einen Planeten an.</p>';
     } else {
       const km = Math.max(0, t.group.position.distanceTo(sim.shipPos) * this.km - t.radius * this.km);
-      const kind = t.parent ? `Mond von ${displayName(t.parent.name)}` : (t.info && t.info.kind) || '';
+      const kind = t.isCraft ? t.def.kind : t.parent ? `Mond von ${displayName(t.parent.name)}` : (t.info && t.info.kind) || '';
       this.info.innerHTML = `
         <p class="sm-name">${displayName(t.name).toUpperCase()}</p>
         <p class="sm-dim">${kind}</p>
@@ -466,8 +529,10 @@ export class StarMap {
         <p>Licht braucht <b>${fmtLight(km)}</b></p>`;
     }
     const moons = host && host !== sim.sun ? (host.moons || []).slice().sort((a, b) => a.orbit.a - b.orbit.a) : [];
+    // At Earth the big spacecraft as well
+    const crafts = host === sim.earth && sim.crafts ? sim.crafts.list.filter((c) => c.major) : [];
     const chipHtml = moons.length
-      ? [host, ...moons].map((p) => `<span class="sm-chip${p === t ? ' sm-sel' : ''}${p === host ? ' sm-host' : ''}" data-body="${p.name}">${displayName(p.name)}</span>`).join('')
+      ? [host, ...moons, ...crafts].map((p) => `<span class="sm-chip${p === t ? ' sm-sel' : ''}${p === host ? ' sm-host' : ''}" data-body="${p.name}">${displayName(p.name)}</span>`).join('')
       : '';
     if (chipHtml !== this.chipHtml) {
       this.chips.innerHTML = chipHtml;

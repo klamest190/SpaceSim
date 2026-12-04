@@ -35,6 +35,7 @@ function targetKind(target, game) {
   if (target.kind === 'waypoint') return 'NAVPUNKT';
   if (target.kind === 'comet') return target.activity > 0.05 ? 'KOMET · AKTIV' : 'KOMET · RUHEND';
   if (target.kind === 'asteroid') return `ASTEROID · ${target.rockKind === 'ice' ? 'EIS' : target.rockKind === 'ore' ? 'ERZ' : 'GESTEIN'}`;
+  if (target.kind === 'craft') return target.craft.def.short;
   if (target.name === 'Sun') return 'STERN';
   if (target.group && target.radius) return target.parent ? `MOND · ${displayName(target.parent.name).toUpperCase()}` : 'PLANET';
   if (target.kind === 'station') return target.def.faction === 'pirate' ? 'PIRATENBASIS' : target.def.blackMarket ? 'STATION · SCHWARZMARKT' : 'STATION';
@@ -114,6 +115,8 @@ function wireframeFor(target) {
 function formatDist(gameDistance) {
   const km = gameDistance * units.kmPerUnit;
   if (km > 149600000) return `${(km / 149597870.7).toFixed(2).replace('.', ',')} AE`;
+  // The realistic mode close to a spacecraft: metres
+  if (units.kmPerUnit < 1 && km < 10) return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1).replace('.', ',')} km`;
   return `${Math.round(km).toLocaleString('de-DE')} km`;
 }
 

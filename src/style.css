@@ -4437,6 +4437,27 @@ body.cockpit-3d .overhead-flank.right { border-radius: 0 6px 6px 0; }
   font-size: 0.98rem;
 }
 
+/* Approaching a station's docking port: on the right, under the target's facts */
+.rs-dock {
+  top: 380px;
+  right: 14px;
+  width: 320px;
+  font-size: 1.02rem;
+  line-height: 1.15;
+}
+
+.rs-dock p {
+  margin-top: 2px;
+}
+
+.rs-panel b.rs-ok {
+  color: var(--phosphor);
+}
+
+.rs-panel b.rs-bad {
+  color: #ff5a3c;
+}
+
 /* Realistic mode: no career standing on the screen */
 body.real-mode .status-strip {
   display: none;
@@ -4590,6 +4611,150 @@ body.clean-view #photo-hint {
 .sm-keys {
   color: var(--phosphor-dim);
   font-size: 0.95rem;
+}
+
+/* The orbit planner (star map, page BAHN) */
+.sm-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.sm-tab {
+  padding: 0 8px;
+  border: 1px solid var(--phosphor-faint);
+  color: var(--phosphor-dim);
+  cursor: pointer;
+  font-size: 1.1rem;
+}
+
+.sm-tab:hover {
+  background: rgba(92, 255, 122, 0.15);
+}
+
+.sm-tab.sm-on {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.sm-side .hidden,
+.sm-side .sm-off,
+.sm-plan.hidden {
+  display: none !important;
+}
+
+.sm-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+}
+
+.sm-plan p {
+  line-height: 1.2;
+}
+
+.sm-plan b {
+  font-weight: 400;
+  color: var(--amber);
+}
+
+.sm-plan b.pl-bad {
+  color: #ff5a3c;
+}
+
+.pl-on {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pl-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pl-axis {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pl-lbl {
+  width: 58px;
+  color: var(--phosphor-dim);
+  font-size: 1rem;
+}
+
+.pl-val {
+  flex: 1;
+  text-align: center;
+  color: #4fd2ff !important;
+}
+
+.pl-b {
+  font-family: var(--font-screen);
+  font-size: 0.95rem;
+  line-height: 1.1;
+  padding: 1px 5px;
+  color: var(--phosphor);
+  background: rgba(92, 255, 122, 0.07);
+  border: 1px solid var(--phosphor-faint);
+  cursor: pointer;
+}
+
+.pl-b:hover {
+  background: rgba(92, 255, 122, 0.22);
+}
+
+.pl-main .pl-b {
+  font-size: 1.05rem;
+  padding: 2px 8px;
+}
+
+.pl-moon {
+  color: var(--amber) !important;
+  border-color: rgba(255, 176, 0, 0.5) !important;
+}
+
+.pl-hint {
+  margin-top: auto;
+  font-size: 0.95rem;
+}
+
+/* The planned burn in the cockpit: where to point the nose */
+.burn-marker {
+  position: absolute;
+  left: -9px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+
+.burn-marker::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid #4fd2ff;
+  border-radius: 50%;
+  box-shadow: 0 0 6px rgba(79, 210, 255, 0.6);
+}
+
+.burn-marker::after,
+.burn-marker i {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: -6px;
+  width: 2px;
+  height: 30px;
+  background: #4fd2ff;
+}
+
+.burn-marker i {
+  transform: rotate(90deg);
 }
 
 /* Lines of the flight manual for one mode only */
