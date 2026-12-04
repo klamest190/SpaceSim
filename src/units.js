@@ -12,6 +12,7 @@ export function formatSpeed(v, scaled = true) {
   const kms = v * units.kmsPerUnit * (scaled ? units.speedMult : 1);
   if (units.kmsPerUnit >= 1) return `${Math.round(kms).toLocaleString('de-DE')} km/s`;
   if (kms >= 299792.458) return `${(kms / 299792.458).toLocaleString('de-DE', { maximumFractionDigits: 1 })}-fache Lichtgeschw.`;
-  if (kms < 10) return `${Math.round(kms * 1000).toLocaleString('de-DE')} m/s`;
+  if (kms < 1) return `${Math.round(kms * 1000).toLocaleString('de-DE')} m/s`;
+  if (kms < 10) return `${kms.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km/s`;
   return `${kms.toLocaleString('de-DE', { maximumFractionDigits: 1 })} km/s`;
 }

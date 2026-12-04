@@ -252,7 +252,9 @@ export class CombatHUD {
     let show = false;
     const cruising = ship.autopilotActive && !ship.isHolding();
     if (!ship.isWarping && !cruising && !ship.stationHold) {
-      rel.copy(ship.velocity).sub(ship.frameVelocity);
+      // Falling freely in the realistic mode: the marker shows where the orbit carries the ship (prograde)
+      if (ship.orbitVelocity) rel.copy(ship.orbitVelocity);
+      else rel.copy(ship.velocity).sub(ship.frameVelocity);
       const speed = rel.length();
       if (speed > VEL_MIN) {
         rel.divideScalar(speed);

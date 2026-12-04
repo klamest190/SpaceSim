@@ -4591,3 +4591,9 @@ body.clean-view #photo-hint {
   color: var(--phosphor-dim);
   font-size: 0.95rem;
 }
+
+/* Lines of the flight manual for one mode only */
+#controls-hud-guide li.real-only { display: none; }
+body.real-mode #controls-hud-guide .overlay-keys-list li.real-only { display: flex; }
+body.real-mode #controls-hud-guide .guide-tips li.real-only { display: block; }
+body.real-mode #controls-hud-guide li.career-only { display: none; }

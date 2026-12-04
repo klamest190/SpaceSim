@@ -639,7 +639,8 @@ export class UI {
 
     // 4. Set Speed & Actual Speed meters
     // Holding with a station reads 0 (relative to it); in a parking orbit the orbital speed over the planet shows
-    const currentSpeed = ship.isWarping ? ship.velocity.length() : ship.stationHold ? 0 : ship.velocity.clone().sub(ship.frameVelocity).length();
+    // Falling freely in the realistic mode: the true speed over the body below
+    const currentSpeed = ship.orbitVelocity ? ship.orbitVelocity.length() : ship.isWarping ? ship.velocity.length() : ship.stationHold ? 0 : ship.velocity.clone().sub(ship.frameVelocity).length();
     const setSpeedPercent = Math.round(ship.throttle * 100);
     this.setSpeedBar.style.height = `${Math.abs(setSpeedPercent)}%`;
     this.setSpeedBar.classList.toggle('reverse', setSpeedPercent < 0); // red column for reverse thrust
@@ -732,7 +733,8 @@ export class UI {
     } else {
       this.gravityAlertText.textContent = touchingAtmosphere ? 'MINDESTHÖHE' : 'SCHWEREFELD';
       // Only a real danger: the free-fall path ends on the ground (an orbit is no reason for an alarm)
-      const falling = ship.gravityFieldActive && this.game.trajectory && this.game.trajectory.impact;
+      const real = this.game.real;
+      const falling = real ? real.orbitView.impact : ship.gravityFieldActive && this.game.trajectory && this.game.trajectory.impact;
       this.gravityAlert.classList.toggle('hidden', !(touchingAtmosphere || (external && falling)));
     }
     this.updateAnnunciator(ship);
@@ -955,7 +957,9 @@ export class UI {
     set('auto', ship.autopilotActive ? 'warn' : '');
     set('halten', ship.autopilotActive && ship.isHolding() ? 'on' : '');
     set('andock', this.game.dockableStation && !ship.isDocked ? 'on' : '');
-    set('schwere', ship.gravityFieldActive ? 'warn' : ship.atmosphereContact > 0 ? 'alarm' : '');
+    const real = this.game.real;
+    if (real) set('schwere', real.orbitView.impact ? 'alarm' : ship.orbitVelocity ? 'warn' : '');
+    else set('schwere', ship.gravityFieldActive ? 'warn' : ship.atmosphereContact > 0 ? 'alarm' : '');
     set('hoehe', ship.atmosphereContact > 0 ? 'alarm' : '');
     set('schild', shieldPct < 0.3 ? 'alarm' : shieldPct < 0.6 ? 'warn' : '');
     const breach = this.game.shipSystems && this.game.shipSystems.openBreaches().length > 0;

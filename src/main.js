@@ -1108,7 +1108,7 @@ class Game {
     const el = this.flightInfo;
     if (!el) return;
     const ship = this.ship;
-    const text = ship.isDocked || ship.isDestroyed ? null : (!this.surface.active && this.aero.infoText()) || this.trajectory.info;
+    const text = ship.isDocked || ship.isDestroyed ? null : (!this.surface.active && this.aero.infoText()) || (this.real ? this.real.orbitView.info : this.trajectory.info);
     if (text === this.flightInfoShown) return;
     this.flightInfoShown = text;
     el.classList.toggle('hidden', !text);

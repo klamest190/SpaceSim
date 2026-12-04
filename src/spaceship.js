@@ -211,6 +211,10 @@ export class Spaceship {
     // Near a station: the one the stabilizer flies relative to, and precision mode (set by docking.js)
     this.frameStation = null;
     this.dockingMode = false;
+    // The realistic mode's true gravity (realSim.js): falling freely, the engines push only while held, at this share
+    // of their power (0 = off), and the true velocity over the body below (ship units/s) for the speed readouts
+    this.orbitalThrust = 0;
+    this.orbitVelocity = null;
 
     // Apply stats from current upgrades
     this.applyUpgrades();
@@ -1115,7 +1119,7 @@ export class Spaceship {
   // What each thruster group can push, in units/s²
   thrusterPower() {
     const ps = this.game && this.game.shipSystems;
-    const engine = this.acceleration * (0.45 + 0.55 * this.systems.engine) * (ps ? ps.thrustMult() : 1);
+    const engine = this.acceleration * (0.45 + 0.55 * this.systems.engine) * (ps ? ps.thrustMult() : 1) * (this.orbitalThrust || 1);
     return {
       main: engine * (this.boosting ? BOOST_THRUST : 1),
       retro: engine * RETRO_SHARE,
@@ -1144,7 +1148,8 @@ export class Spaceship {
     const lift = this.dockingMode ? (controls.keys.shoot ? 1 : 0) - (controls.keys.boost ? 1 : 0) : 0;
     const use = this.thrustUse;
 
-    if (this.flightAssist) {
+    // In free fall (realistic mode, true gravity) the stabilizer holds no speed: the orbit is the ship's rest
+    if (this.flightAssist && !this.orbitalThrust) {
       const targetSpeed = this.boosting ? limit * BOOST_SPEED : this.throttle * limit;
       // Wanted velocity relative to the local planet, plus the fading push of a station departure
       const want = _e.copy(fwd).multiplyScalar(targetSpeed).addScaledVector(right, strafe * limit * 0.4).addScaledVector(up, lift * limit * 0.4);

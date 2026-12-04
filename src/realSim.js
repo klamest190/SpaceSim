@@ -18,6 +18,7 @@ import { EXTRA_BODIES, EXTRA_MOONS, BODY_ORDER } from './realBodies';
 import { RealComets } from './realComets';
 import { MoonSurface, CLEAR } from './moonSurface';
 import { CAREER_ENABLED } from './modes';
+import { assignGravity, groundRadius, OrbitView } from './realGravity';
 
 // The realistic mode: the career's own ship (cockpit, instruments, lasers, missiles, walking through it, all of it)
 // in the real solar system, 1:1. No stations, no other ships, no pirates, no missions: the Sun, the eight planets and
@@ -54,7 +55,17 @@ const RECENTER = 20000;
 // more the higher it is over the nearest surface: at full thrust it covers about a fifth of that height per second,
 // so it crosses any gap in seconds and slows by itself on the way in; close to the ground it flies at its own speed.
 const CRUISE_SHARE = 0.2;                // share of the height covered per second at the ship's full cruising speed
-const CRUISE_REF = 64;                   // the ship's full speed in its own world (units/s, 640 m/s)                  // ship-world units from its origin before a long flight starts it afresh
+const CRUISE_REF = 64;                   // the ship's full speed in its own world (units/s, 640 m/s)
+// True gravity (realGravity.js), when switched on. In a body's gravity field the ship falls freely: its engines
+// then push only while W / S / Q / E / Shift are held, at a share of their full power (the career's 73 g would fling
+// it out of any orbit in a second): about 5 g on the main engine, 20 g with the afterburner.
+const ORBIT_THRUST = 0.07;
+const FALL_STEP = 0.01;                  // the ship's own integration step, times the local orbital time sqrt(r³/μ)
+const MAX_FALL_STEPS = 5000;
+const GROUND_FRICTION = 2;               // resting on the ground, sliding comes to rest within a second or two
+// Bahn halten (B): the flight computer burns onto a circular orbit within a few seconds, at least this hard
+const HOLD_ACCEL = 0.001;                // units/s² (100 m/s²)
+const HOLD_TIME = 6;
 
 // Orientation and turning of the bodies (IAU): north pole on the sky (right ascension, declination, degrees),
 // prime meridian at J2000 (w0, degrees) and the sidereal day in hours (negative: turns backwards). H: absolute
@@ -273,12 +284,22 @@ export class RealSim {
     this.showLabels = true;
     this.time = 0;
     this.driveMult = 1;
+    // True gravity: on or off (pause menu), the ship's velocity relative to its frame body (units per second), a
+    // pending "settle into a circular orbit" (after X, lifting off the Moon, switching gravity on) and B's burn
+    this.gravityOn = game.settings.gravity === 'real';
+    this.vel = new THREE.Vector3();
+    this.settleOrbit = false;
+    this.holdBurn = null;
+    this.grounded = false;
+    this.wasLanding = false;
+    this.localVel = new THREE.Vector3();
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.002, 2e10);
     this.buildSky();
     this.buildBodies();
     this.buildPoints();
+    this.orbitView = new OrbitView(this, KM);
     this.comets = new RealComets(this, this.planets.filter((p) => p.comet), { km: KM, toReal: TO_REAL });
     // The true faces of the bodies (spacecraft maps), loaded in the background
     this.maps = new RealMaps(this);
@@ -287,6 +308,7 @@ export class RealSim {
     this.buildHud();
     this.bindKeys();
     this.updateBodies();
+    assignGravity(this.planets, this.sun, KM);
     // The star map on N takes the place of the career's nav computer
     this.starMap = new StarMap(this, { km: KM, toReal: TO_REAL });
     this.lander = new MoonSurface(this, { km: KM, l2r: L2R });
@@ -486,6 +508,17 @@ export class RealSim {
         }, 4000);
       });
     }
+    // The pause menu's gravity switch (only in this mode)
+    const gravSel = document.getElementById('set-gravity');
+    if (gravSel) {
+      gravSel.closest('.setting').style.display = '';
+      gravSel.value = this.gravityOn ? 'real' : 'off';
+      gravSel.addEventListener('change', () => {
+        g.settings.gravity = gravSel.value;
+        g.applySettings();
+        this.setGravity(gravSel.value === 'real');
+      });
+    }
     const actions = document.querySelector('#pause-screen .pause-actions');
     if (actions && CAREER_ENABLED) {
       const back = document.createElement('button');
@@ -543,6 +576,10 @@ export class RealSim {
     ship.mesh.position.copy(ship.position);
     ship.mesh.quaternion.copy(ship.quaternion);
     this.lastLocal.copy(ship.position);
+    // With true gravity the ship starts on a circular orbit at this height: one lap a day
+    this.vel.set(0, 0, 0);
+    this.holdBurn = null;
+    this.settleOrbit = this.gravityOn;
     this.updateProxies();
     this.selectTarget(this.earth, false);
   }
@@ -552,6 +589,24 @@ export class RealSim {
   updateBodies() {
     const days = this.days;
     const wall = this.time;
+    this.placeBodies(days);
+    this.turnBodies(days, wall);
+  }
+
+  // How fast body a moves relative to body b right now (units per second), from where both stand a little before
+  // and a little after
+  bodyVelocity(a, b, out = new THREE.Vector3()) {
+    const h = 30;
+    this.placeBodies(this.days + h / 86400);
+    out.copy(a.group.position).sub(b.group.position);
+    this.placeBodies(this.days - h / 86400);
+    out.sub(_w.copy(a.group.position).sub(b.group.position)).divideScalar(2 * h);
+    this.placeBodies(this.days);
+    return out;
+  }
+
+  // Where every body stands on a date
+  placeBodies(days) {
     this.planets.forEach((p) => {
       if (p === this.sun || p.parent) return;
       planetPosition(p.name, days, p.group.position).multiplyScalar(TO_REAL);
@@ -584,8 +639,10 @@ export class RealSim {
     _v.copy(this.charon.group.position).sub(this.pluto.group.position).multiplyScalar(PLUTO_CHARON_MASS / (1 + PLUTO_CHARON_MASS));
     this.pluto.group.position.sub(_v);
     this.charon.group.position.sub(_v);
+  }
 
-    // Turning: planets by their sidereal day from the prime meridian, moons keep one face to their planet
+  // Turning: planets by their sidereal day from the prime meridian, moons keep one face to their planet
+  turnBodies(days, wall) {
     this.planets.forEach((p) => {
       const body = p.body;
       body.uniforms.uTime.value = wall;
@@ -629,6 +686,10 @@ export class RealSim {
 
   // The body the ship moves with: the one whose neighbourhood it is in (a moon before its planet), else the Sun
   pickFrame() {
+    if (this.gravityOn) {
+      this.pickGravityFrame();
+      return;
+    }
     let best = this.sun;
     let bestScore = Infinity;
     this.planets.forEach((p) => {
@@ -642,6 +703,144 @@ export class RealSim {
       }
     });
     this.setFrame(best);
+  }
+
+  // With true gravity: the body whose pull governs here, the innermost sphere of influence the ship is in (a moon's
+  // inside its planet's). Crossing from one into another keeps the ship's true motion: its velocity is carried over
+  // into the new body's terms. Out between the planets there is no pull, and the ship comes to rest there as before.
+  pickGravityFrame() {
+    let best = this.sun;
+    let bestSoi = Infinity;
+    this.planets.forEach((p) => {
+      if (p === this.sun) return;
+      const reach = p.soi * (p === this.frame ? 1.02 : 1);
+      if (p.soi < bestSoi && p.group.position.distanceTo(this.shipPos) < reach) {
+        best = p;
+        bestSoi = p.soi;
+      }
+    });
+    if (best === this.frame) return;
+    const old = this.frame;
+    if (old && old !== this.sun && best !== this.sun) {
+      this.vel.add(this.bodyVelocity(old, best, this.frameShift || (this.frameShift = new THREE.Vector3())));
+    } else {
+      this.vel.set(0, 0, 0);
+    }
+    this.holdBurn = null;
+    this.setFrame(best);
+    if (!old || this.settleOrbit) return;
+    const name = displayName(best === this.sun ? old.name : best.name);
+    this.game.hud.toast(best === this.sun ? `Schwerefeld von ${name} verlassen · Marschantrieb` : `Im Schwerefeld von ${name}`, 'info');
+  }
+
+  // True gravity acts on the ship right now: switched on, in a body's field, flying by itself
+  gravityLive() {
+    return this.gravityOn && !this.goto && !this.lander.active && !!this.frame && this.frame !== this.sun && this.frame.mu > 0;
+  }
+
+  setGravity(on) {
+    if (this.gravityOn === on) return;
+    this.gravityOn = on;
+    this.vel.set(0, 0, 0);
+    this.holdBurn = null;
+    this.settleOrbit = on;
+    this.game.hud.toast(on ? 'Schwerkraft echt: das Schiff zieht seine Bahn · [B] Bahn halten' : 'Schwerkraft aus: das Schiff bleibt, wo es ist', 'info');
+  }
+
+  // Free fall around the frame body for dt seconds (velocity Verlet in steps of a hundredth of the local orbital
+  // time, so orbits stay closed at every time lapse); the ground stops the fall
+  fall(dt) {
+    const p = this.frame;
+    const mu = p.mu;
+    const floor = groundRadius(p);
+    const o = this.offset;
+    const v = this.vel;
+    this.grounded = false;
+    let left = dt;
+    for (let i = 0; i < MAX_FALL_STEPS && left > 1e-9; i++) {
+      const r = o.length();
+      const h = Math.min(left, FALL_STEP * Math.sqrt((r * r * r) / mu));
+      v.addScaledVector(o, (-mu / (r * r * r)) * h * 0.5);
+      o.addScaledVector(v, h);
+      const r2 = o.length();
+      v.addScaledVector(o, (-mu / (r2 * r2 * r2)) * h * 0.5);
+      if (r2 < floor) this.touchGround(floor, h);
+      left -= h;
+    }
+  }
+
+  // On the ground: held at the limit, the speed into the ground gone, sliding along it coming to rest. Not while the
+  // engines or B's burn push the ship, and not near orbital speed: then the ship skims the ground on its orbit.
+  touchGround(floor, dt) {
+    const o = this.offset;
+    o.multiplyScalar(floor / o.length());
+    const n = _w.copy(o).normalize();
+    const up = this.vel.dot(n);
+    if (up < 0) this.vel.addScaledVector(n, -up);
+    const skim = this.vel.lengthSq() > 0.8 * (this.frame.mu / floor);
+    if (!this.pushing && !this.holdBurn && !skim) {
+      const keep = Math.exp(-GROUND_FRICTION * dt);
+      const out = Math.max(0, up);
+      this.vel.addScaledVector(n, -out).multiplyScalar(keep).addScaledVector(n, out);
+    }
+    this.grounded = true;
+  }
+
+  // The velocity of a circular orbit through the ship's place around the frame body: in the plane it already flies
+  // in, or, with hardly any sideways motion, as close to the body's equator as the place allows and turning with it
+  circularVelocity(out) {
+    const p = this.frame;
+    const r = this.offset;
+    const rl = r.length();
+    const vc = Math.sqrt(p.mu / rl);
+    const up = _v.copy(r).divideScalar(rl);
+    const axis = _w.crossVectors(r, this.vel);
+    if (axis.length() < 0.2 * rl * vc) {
+      const pole = axis.set(0, 1, 0).applyQuaternion(p.body.tilt.quaternion);
+      if (p.info && p.info.rot < 0) pole.negate();
+      pole.addScaledVector(up, -pole.dot(up));
+      if (pole.lengthSq() < 1e-6) pole.set(1, 0, 0).addScaledVector(up, -up.x);
+    }
+    axis.normalize();
+    return out.crossVectors(axis, up).multiplyScalar(vc);
+  }
+
+  // B: back onto a circular orbit. The flight computer burns for a few seconds (W / S / Q / E break off)
+  holdOrbit() {
+    const g = this.game;
+    if (!g.flying() || g.onFoot.active || this.starMap.isOpen) return;
+    if (!this.gravityOn) {
+      g.hud.toast('Schwerkraft ist aus · einschalten im Pausenmenü (Esc)', 'info');
+      return;
+    }
+    if (!this.gravityLive()) {
+      g.hud.toast(this.goto || this.lander.active ? 'Nicht während des Fluges' : 'Hier zieht kein Körper · Bahn halten geht nur in einem Schwerefeld', 'info');
+      return;
+    }
+    if (this.holdBurn) {
+      this.holdBurn = null;
+      g.hud.toast('Bahnmanöver abgebrochen', 'info');
+      return;
+    }
+    this.holdBurn = { accel: 0 };
+    if (this.rateIndex > REALTIME) this.rateIndex = REALTIME;
+    g.hud.toast(`Bahn halten: Kreisbahn um ${displayName(this.frame.name)}`, 'info');
+  }
+
+  // B's burn, a step at a time: the velocity eased onto the circular one
+  steerHold(dt) {
+    const want = this.circularVelocity(this.holdWant || (this.holdWant = new THREE.Vector3()));
+    const dv = want.sub(this.vel);
+    const need = dv.length();
+    if (!this.holdBurn.accel) this.holdBurn.accel = Math.max(HOLD_ACCEL, need / HOLD_TIME);
+    const step = this.holdBurn.accel * dt;
+    if (need <= step) {
+      this.vel.add(dv);
+      this.holdBurn = null;
+      this.game.hud.toast('Kreisbahn erreicht', 'info');
+      return;
+    }
+    this.vel.addScaledVector(dv, step / need);
   }
 
   nearestSurface(pos = this.shipPos) {
@@ -669,6 +868,11 @@ export class RealSim {
         const n = rel.normalize();
         const into = ship.velocity.dot(n);
         if (into < 0) ship.velocity.addScaledVector(n, -into);
+        // Falling freely: the fall into this body stops too
+        if (this.gravityLive()) {
+          const fall = this.vel.dot(n);
+          if (fall < 0) this.vel.addScaledVector(n, -fall);
+        }
       }
     });
   }
@@ -738,6 +942,8 @@ export class RealSim {
   endGoto(message) {
     this.goto = null;
     this.game.ship.realCruise = false;
+    // With true gravity the flight ends on a circular orbit, not hanging still over the body
+    this.settleOrbit = this.gravityOn;
     if (message) this.game.hud.toast(message, 'info');
   }
 
@@ -746,12 +952,29 @@ export class RealSim {
   beforeShip() {
     const g = this.game;
     const ship = g.ship;
+    ship.orbitalThrust = 0;
     if (this.lander.active) {
       this.lander.beforeShip();
       return;
     }
-    if (!this.goto) return;
     const k = controls.keys;
+    if (!this.goto && this.gravityLive()) {
+      // Falling freely: the engines push only while their keys are held (W ramps up, letting go cuts them), at
+      // orbital strength; otherwise the ship coasts on its orbit
+      ship.orbitalThrust = ORBIT_THRUST;
+      if ((!k.throttleUp && !k.throttleDown) || (k.throttleUp && ship.throttle < 0) || (k.throttleDown && ship.throttle > 0)) ship.throttle = 0;
+      const thrusting = k.throttleUp || k.throttleDown || k.boost || k.strafeLeft || k.strafeRight;
+      if (thrusting && this.holdBurn) {
+        this.holdBurn = null;
+        g.hud.toast('Bahn halten abgebrochen: Handsteuerung', 'info');
+      }
+      // A burn is flown in real time: the time lapse stops for it
+      if ((thrusting || this.holdBurn) && this.rateIndex > REALTIME) {
+        this.rateIndex = REALTIME;
+        g.hud.toast('Zeitraffer aus: Triebwerk läuft', 'info');
+      }
+    }
+    if (!this.goto) return;
     if (k.throttleUp || k.throttleDown || k.boost || ship.isDestroyed) {
       this.endGoto('Flug abgebrochen: Handsteuerung');
       return;
@@ -857,6 +1080,12 @@ export class RealSim {
 
   // How much the ship's movement counts for out here (see CRUISE_SHARE); the speed readouts show the true speed
   updateDrive() {
+    // In a gravity field the ship flies on its own engines alone
+    if (this.gravityLive()) {
+      this.driveMult = 1;
+      units.speedMult = 1;
+      return;
+    }
     const { alt } = this.nearestSurface();
     const altM = Math.max(0, alt) * KM * 1000;
     this.driveMult = Math.max(1, (altM * CRUISE_SHARE) / (CRUISE_REF * LOCAL_M));
@@ -888,12 +1117,33 @@ export class RealSim {
       this.lander.pin(delta);
     } else {
       this.offset.addScaledVector(_v.copy(ship.position).sub(this.lastLocal), L2R * this.driveMult);
+      if (this.gravityLive() && delta > 0) {
+        // The ship's own push this frame goes into its orbit; its world falls along with it, so in that world it
+        // is at rest again. Then the fall itself, as fast as the time lapse runs (real time when stopped).
+        this.pushing = ship.velocity.lengthSq() > 1e-12;
+        this.vel.addScaledVector(ship.velocity, L2R);
+        ship.velocity.set(0, 0, 0);
+        if (this.holdBurn) this.steerHold(delta);
+        this.fall(delta * Math.max(1, RATES[this.rateIndex][0]));
+      }
     }
     this.lastLocal.copy(ship.position);
     this.shipPos.copy(this.frame.group.position).add(this.offset);
     this.updateDrive();
     if (!this.goto && !this.lander.active) this.pickFrame();
     if (!this.lander.active) this.keepClear();
+    // Lifting off the Moon, arriving from a long flight or switching gravity on: straight onto a circular orbit
+    if (this.wasLanding && !this.lander.active) this.settleOrbit = this.gravityOn;
+    this.wasLanding = this.lander.active;
+    if (this.settleOrbit && !this.goto && !this.lander.active) {
+      this.settleOrbit = false;
+      this.holdBurn = null;
+      this.vel.set(0, 0, 0);
+      if (this.gravityLive()) this.circularVelocity(this.vel);
+    }
+    const live = this.gravityLive();
+    ship.orbitVelocity = live ? this.localVel.copy(this.vel).divideScalar(L2R) : null;
+    if (!this.goto) ship.realCruise = !!this.holdBurn;
     this.toSun.copy(this.shipPos).negate().normalize();
 
     this.syncCamera();
@@ -902,6 +1152,8 @@ export class RealSim {
     this.lightShip();
     this.updateView(frameTime);
     this.updateHud(frameTime);
+    const show = g.simRunning && !this.clean && !(g.photo && g.photo.active) && !g.onFoot.active;
+    this.orbitView.update(frameTime, live && g.simRunning, show);
   }
 
   syncCamera() {
@@ -1078,6 +1330,9 @@ export class RealSim {
           e.preventDefault();
           this.toggleClean();
           break;
+        case 'KeyB':
+          this.holdOrbit();
+          break;
         case 'Digit5': case 'Numpad5':
           this.showLabels = !this.showLabels;
           g.hud.toast(`Namen im All ${this.showLabels ? 'an' : 'aus'}`, 'info');
@@ -1139,7 +1394,7 @@ export class RealSim {
           <button class="rs-tbtn rs-now" data-rate="0" title="Zurück zu jetzt, Echtzeit [0]">JETZT</button>
         </div>
         <div class="rs-rate" id="rs-drive"></div>
-        <div class="rs-keys"><b>N</b> Sternenkarte · <b>X</b> hinfliegen<br><b>, .</b> Zeit · <b>F2</b> Anzeigen aus</div>
+        <div class="rs-keys"><b>N</b> Sternenkarte · <b>X</b> hinfliegen<br><b>, .</b> Zeit · <b>F2</b> Anzeigen aus<span id="rs-key-hold"><br><b>B</b> Bahn halten</span></div>
         <div class="rs-land hidden" id="rs-land"></div>
       </div>
       <div class="rs-panel rs-info" id="rs-info"></div>`;
@@ -1151,6 +1406,7 @@ export class RealSim {
       drive: root.querySelector('#rs-drive'),
       info: root.querySelector('#rs-info'),
       land: root.querySelector('#rs-land'),
+      keyHold: root.querySelector('#rs-key-hold'),
     };
     this.markerShow = new Map();
 
@@ -1228,7 +1484,9 @@ export class RealSim {
     this.hud.date.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`;
     this.hud.rate.textContent = this.rateIndex === REALTIME ? 'Echtzeit' : RATES[this.rateIndex][1];
     this.hud.rate.classList.toggle('rs-fast', this.rateIndex !== REALTIME);
-    this.hud.drive.textContent = this.driveMult > 1.5 ? `Marschantrieb ×${fmtNum(this.driveMult, 0)}` : 'Marschantrieb aus (nah am Boden)';
+    this.hud.drive.textContent = this.gravityLive() ? `Schwerefeld ${displayName(this.frame.name)} · freier Fall`
+      : this.driveMult > 1.5 ? `Marschantrieb ×${fmtNum(this.driveMult, 0)}` : 'Marschantrieb aus (nah am Boden)';
+    this.hud.keyHold.classList.toggle('hidden', !this.gravityOn);
     // Landing on the Moon: L, when near enough; lifting off again
     const ld = this.lander;
     const landText = ld.state === 'landed' ? '<b>L</b> Abheben · <b>U</b> aufstehen, Bodenluke im Frachtraum'
@@ -1260,7 +1518,9 @@ export class RealSim {
     const day = t.parent ? null : t.info.rot;
     const kind = t.parent ? `Mond von ${displayName(t.parent.name)}` : t.info.kind;
     const fact = t.data.details && t.data.details.funFact;
-    const speed = this.goto ? '' : `<p>Fahrt <b>${formatSpeed(g.ship.velocity.length())}</b></p>`;
+    const ov = g.ship.orbitVelocity;
+    const speed = this.goto ? '' : ov ? `<p>Bahngeschwindigkeit <b>${formatSpeed(ov.length())}</b> um ${displayName(this.frame.name)}</p>`
+      : `<p>Fahrt <b>${formatSpeed(g.ship.velocity.length())}</b></p>`;
     this.hud.info.innerHTML = `
       <div class="rs-title">${displayName(t.name).toUpperCase()} <span class="rs-dim">${kind}</span></div>
       <p>Entfernung <b>${fmtDist(km)}</b> · Licht <b>${fmtLightTime(km)}</b></p>
