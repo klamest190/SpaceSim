@@ -13,6 +13,7 @@ import { spaceAudio } from './audio';
 import { music } from './music';
 import { units, formatSpeed } from './units';
 import { RealMaps } from './realMaps';
+import { RealSwarm } from './realSwarm';
 import { StarMap } from './starMap';
 import { EXTRA_BODIES, EXTRA_MOONS, BODY_ORDER } from './realBodies';
 import { RealComets } from './realComets';
@@ -324,6 +325,8 @@ export class RealSim {
     // The real spacecraft: ISS, Tiangong, Hubble, James Webb, GPS and the geostationary ring
     this.crafts = new RealCrafts(this, { km: KM, l2r: L2R });
     this.crafts.update();
+    // Starlink, OneWeb and Kuiper: thousands of points of light in low orbit
+    this.swarm = new RealSwarm(this, { km: KM });
     this.starMap = new StarMap(this, { km: KM, toReal: TO_REAL });
     this.lander = new MoonSurface(this, { km: KM, l2r: L2R });
     game.ui.navMap = this.starMap;
@@ -677,8 +680,9 @@ export class RealSim {
       const W = (info.w0 + (360 * 24 * days) / info.rot) % 360;
       body.mesh.rotation.y = W * DEG;
       if (body.clouds) {
-        // The clouds drift a little against the ground
-        body.clouds.rotation.y = body.mesh.rotation.y + ((days * 0.12) % (2 * Math.PI));
+        // The clouds are a real satellite picture, so they stay roughly where they were seen (clear over the
+        // deserts, thick in the storm belts) and only sway a few degrees east and west over the days
+        body.clouds.rotation.y = body.mesh.rotation.y + 0.07 * Math.sin((days * 2 * Math.PI) / 9.3);
         body.uniforms.uCloudShift.value = body.mesh.rotation.y - body.clouds.rotation.y;
       }
     });
@@ -1220,6 +1224,7 @@ export class RealSim {
     this.lander.place();
     this.updateProxies();
     this.crafts.place();
+    this.swarm.update();
     this.lightShip();
     this.updateView(frameTime);
     this.updateHud(frameTime);
@@ -1316,6 +1321,7 @@ export class RealSim {
         else slots[i].set(0, 0, 0, 0);
       }
     });
+    if (this.maps.earthDetail) this.maps.earthDetail.update(this.camera, KM, frameTime);
     this.planets.forEach((p) => p.body.updateView(this.camera));
     this.plumes.forEach(({ moon, plumes }) => plumes.update(this.camera, this.time, this.renderer, this.sunVisibilityAt(moon.group.position, moon)));
 
@@ -1629,6 +1635,7 @@ export class RealSim {
       <p>Durchmesser <b>${fmtNum(t.data.realRadius * 2)} km</b> · am Himmel <b>${fmtAngle(ang)}</b>${lit}</p>
       ${year ? `<p>${t.parent ? 'Umlauf' : 'Jahr'} <b>${fmtDuration(year)}</b>${day ? ` · Tag <b>${fmtDuration(Math.abs(day) / 24)}</b>` : t.parent ? ' · gebunden' : ''}</p>` : day ? `<p>Drehung <b>${fmtDuration(day / 24)}</b></p>` : ''}
       ${speed}
+      ${t === this.earth && this.swarm && this.swarm.count ? `<p class="rs-dim">Im Orbit: ${this.swarm.summary()}</p>` : ''}
       ${fact ? `<p class="rs-fact">${fact}</p>` : ''}`;
   }
 }

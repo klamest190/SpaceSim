@@ -38,3 +38,15 @@ nicht die echte Oberfläche, nur ein Platzhalter.
 Ohne eigene Karte (dort verdecken Wolken oder Dunst die Oberfläche, es gibt keine gemeinfreie globale
 Aufnahme, oder es ist ein Komet): Sonne, Venus, Saturn, Uranus, Neptun, Titan, Triton, Deimos, Halley, Encke.
 Sie behalten die berechneten Oberflächen.
+
+## Erde aus der Nähe (wird beim Fliegen nachgeladen)
+
+Unter dem Schiff lädt das Spiel feinere Kacheln der Erde nach, bis 500 m pro Pixel, aus den NASA Global Imagery
+Browse Services (GIBS, gemeinfrei): tagsüber „BlueMarble_NextGeneration“, nachts „VIIRS_Black_Marble“ (2016).
+Ohne Internet bleibt es bei den Karten oben.
+
+## Satelliten
+
+Bahndaten: CelesTrak (öffentliche NORAD-Daten), alle 12 Stunden frisch geladen. Ohne Verbindung gelten die
+eingebauten Daten: `src/realCraftData.js` (ISS, Tiangong, Hubble, GPS, Galileo, Stand 04.12.2026) und
+`public/data/swarm.json` (Starlink, OneWeb, Kuiper, Stand 05.12.2026).

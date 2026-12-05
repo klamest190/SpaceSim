@@ -6,7 +6,8 @@ import { FALLBACK } from './realCraftData';
 import { sfx } from './sfx';
 
 // Real spacecraft in the realistic mode: the ISS, China's Tiangong, Hubble, the James Webb telescope at L2, the GPS
-// constellation and the ring of geostationary satellites. Each flies where it really is today: the orbital
+// and Galileo navigation satellites and the ring of geostationary satellites (the big swarms of Starlink, OneWeb and
+// Kuiper are points only, see realSwarm.js). Each flies where it really is today: the orbital
 // elements come from CelesTrak (public NORAD data), fetched at most every 12 hours and kept in the browser; without
 // a connection the elements of 2026-12-04 built into realCraftData.js stand in (and the ring of geostationary
 // satellites stays empty). Orbits are propagated as Kepler ellipses with Earth's flattening (J2) turning their planes
@@ -21,7 +22,7 @@ const RE = 6378.137;               // km
 const J2 = 1.08263e-3;
 const CACHE_KEY = 'spacesim-gp-v1';
 const REFRESH_MS = 12 * 3600 * 1000;
-const SOURCES = { iss: 'CATNR=25544', css: 'CATNR=48274', hst: 'CATNR=20580', gps: 'GROUP=gps-ops', geo: 'GROUP=geo' };
+const SOURCES = { iss: 'CATNR=25544', css: 'CATNR=48274', hst: 'CATNR=20580', gps: 'GROUP=gps-ops', galileo: 'GROUP=galileo', geo: 'GROUP=geo' };
 const URL = (q) => `https://celestrak.org/NORAD/elements/gp.php?${q}&FORMAT=json`;
 const DEG = Math.PI / 180;
 
@@ -63,6 +64,10 @@ const MAJORS = [
 const GPS_DEF = {
   model: 'gps', H: 4.8, attitude: 'lvlh', kind: 'Navigationssatellit (GPS)', short: 'NAVIGATION',
   fact: 'Eins von gut 30 GPS-Satelliten in 20.200 km Höhe auf sechs Bahnebenen. An Bord gehen Atomuhren auf die Milliardstelsekunde genau.',
+};
+const GALILEO_DEF = {
+  model: 'gps', H: 5.0, attitude: 'lvlh', kind: 'Navigationssatellit (Galileo)', short: 'NAVIGATION',
+  fact: 'Europas Satellitennavigation: rund 30 Satelliten in 23.222 km Höhe auf drei Bahnebenen, mit Wasserstoff-Maser-Uhren an Bord. Galileo ortet auf etwa einen Meter genau.',
 };
 const GEO_DEF = {
   model: 'geo', H: 4.2, attitude: 'lvlh', kind: 'Geostationärer Satellit', short: 'GEOSTATIONÄR',
@@ -172,6 +177,10 @@ function labelFor(name, group) {
   if (group === 'gps') {
     const prn = name.match(/PRN\s*(\d+)/);
     return prn ? `GPS PRN ${Number(prn[1])}` : name;
+  }
+  if (group === 'galileo') {
+    const m = name.match(/GALILEO[- ]?([^)]*)/);
+    return m ? `Galileo ${m[1]}` : name;
   }
   return name.replace(/\s+/g, ' ');
 }
@@ -312,6 +321,12 @@ export class RealCrafts {
       const el = parseElements(row);
       const key = `n${el.catnr}`;
       const c = this.byKey.get(key) || this.add(key, { ...GPS_DEF, name: labelFor(el.name, 'gps') }, el);
+      c.el = el;
+    });
+    (d.galileo || FALLBACK.galileo).forEach((row) => {
+      const el = parseElements(row);
+      const key = `n${el.catnr}`;
+      const c = this.byKey.get(key) || this.add(key, { ...GALILEO_DEF, name: labelFor(el.name, 'galileo') }, el);
       c.el = el;
     });
     (d.geo || []).forEach((row) => {

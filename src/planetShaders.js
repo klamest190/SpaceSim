@@ -1213,6 +1213,52 @@ uniform vec2 uRingRange;
 ` + RAY_SPHERE + /* glsl */ `
 #endif
 
+#ifdef EARTH_DETAIL
+// Fine tiles under the ship (earthDetail.js): four windows of 4 x 4 tiles, each wrapped round in its texture.
+// uDetailWin: first tile column and row, degrees per tile (0 = off), tiles round the globe
+uniform sampler2D uDetail0;
+uniform sampler2D uDetail1;
+uniform sampler2D uDetail2;
+uniform sampler2D uDetail3;
+uniform vec4 uDetailWin[4];
+uniform float uDetailOk[64];
+uniform float uDetailBaseLod[4];
+
+// Open water from Blue Marble's colour (as realMaps.js reads the global map): deep, even navy
+float detailOcean(vec3 c) {
+  float blue = clamp((c.b - max(c.r, c.g) - 4.0 / 255.0) / (14.0 / 255.0), 0.0, 1.0);
+  float dark = clamp((95.0 / 255.0 - (c.r + c.g + c.b) / 3.0) / (30.0 / 255.0), 0.0, 1.0);
+  return blue * dark;
+}
+
+// One level: its structure (the tile against itself blurred to the global map's scale), coastline and lights,
+// blended in by how far inside the window and how settled the tile is
+float detailLevel(sampler2D tex, int li, vec2 ll, vec2 llx, vec2 lly, inout vec3 ratio, inout float ocean, inout float light) {
+  vec4 win = uDetailWin[li];
+  if (win.z <= 0.0) return 0.0;
+  vec2 t = vec2(ll.x + 180.0, 90.0 - ll.y) / win.z;
+  float dx = mod(t.x - win.x, win.w);
+  float dy = t.y - win.y;
+  if (dx >= 4.0 || dy < 0.0 || dy >= 4.0) return 0.0;
+  ivec2 slot = ivec2(mod(floor(t), 4.0));
+  float ok = uDetailOk[li * 16 + slot.y * 4 + slot.x];
+  if (ok <= 0.0) return 0.0;
+  float edge = min(min(dx, 4.0 - dx), min(dy, 4.0 - dy));
+  float w = ok * smoothstep(0.08, 0.5, edge);
+  vec2 uv = fract(t * 0.25);
+  vec2 gx = vec2(llx.x, -llx.y) / win.z * 0.25;
+  vec2 gy = vec2(lly.x, -lly.y) / win.z * 0.25;
+  vec4 hi = textureGrad(tex, uv, gx, gy);
+  float lodScreen = log2(max(max(length(gx), length(gy)) * 2048.0, 1e-6));
+  vec4 lo = textureLod(tex, uv, max(lodScreen, uDetailBaseLod[li]));
+  vec3 r = (toLinear(hi.rgb) + 0.004) / (toLinear(lo.rgb) + 0.004);
+  ratio = mix(ratio, clamp(r, vec3(0.25), vec3(4.0)), w);
+  ocean = mix(ocean, detailOcean(hi.rgb), w);
+  light = mix(light, hi.a, w);
+  return w;
+}
+#endif
+
 void main() {
   vec3 n = normalize(vRel);
   vec3 o = normalize(vObj);
@@ -1235,6 +1281,24 @@ void main() {
 #endif
 #ifdef EARTH
   ocean = tex.a;
+#endif
+  float sharp = 0.0;
+#ifdef EARTH_DETAIL
+  {
+    vec2 ll = vec2(-atan(o.z, o.x), asin(clamp(o.y, -1.0, 1.0))) * (180.0 / PI);
+    vec2 llx = dFdx(ll);
+    vec2 lly = dFdy(ll);
+    llx.x -= 360.0 * floor(llx.x / 360.0 + 0.5);
+    lly.x -= 360.0 * floor(lly.x / 360.0 + 0.5);
+    vec3 ratio = vec3(1.0);
+    float light = aux.r;
+    sharp = max(sharp, detailLevel(uDetail0, 0, ll, llx, lly, ratio, ocean, light));
+    sharp = max(sharp, detailLevel(uDetail1, 1, ll, llx, lly, ratio, ocean, light));
+    sharp = max(sharp, detailLevel(uDetail2, 2, ll, llx, lly, ratio, ocean, light));
+    sharp = max(sharp, detailLevel(uDetail3, 3, ll, llx, lly, ratio, ocean, light));
+    albedo *= ratio;
+    aux.r = light;
+  }
 #endif
 
   // Relief: slopes east and north from the height map (central differences), in world units
@@ -1278,7 +1342,8 @@ void main() {
     float dE = fbm(dp + eastObj * eps, oct);
     float dN = fbm(dp + northObj * eps, oct);
     // Relief amplitude follows the feature size, so slopes stay natural at any planet size
-    float land = (1.0 - ocean) * detail;
+    // where real fine imagery lies, the invented grain keeps only a trace
+    float land = (1.0 - ocean) * detail * (1.0 - 0.8 * sharp);
     slopeE += (dE - d0) / eps * 0.35 * land;
     slopeN += (dN - d0) / eps * 0.35 * land;
     albedo *= 1.0 + d0 * 0.22 * land;
@@ -1366,11 +1431,24 @@ uniform sampler2D uAuxMap;
 void main() {
   vec3 n = normalize(vRel);
   vec3 o = normalize(vObj);
-  float cover = texture2D(uAuxMap, sphereUV(o)).g;
   vec3 toCam = uCamLocal - vRel;
   float camDist = length(toCam);
   float octaves = detailOctaves(vRel, uDetailFreq * 0.6);
   float detail = clamp(octaves, 0.0, 1.0);
+#ifdef CLOUD_WARP
+  // Close up, the cloud map's pixels (about 20 km) would show as soft squares and stair steps: the lookup is bent
+  // by a little turbulence about one pixel wide, so the edges fray into curls instead
+  float warpOn = clamp(octaves - 0.5, 0.0, 1.0);
+  if (warpOn > 0.0) {
+    vec3 wp = o * 110.0;
+    vec3 warp = vec3(fbm(wp, 3), fbm(wp + vec3(19.3, 7.1, 3.7), 3), fbm(wp + vec3(5.9, 37.1, 11.3), 3));
+    o = normalize(o + warp * 0.0045 * warpOn);
+  }
+  float cover = texture2D(uAuxMap, sphereUV(o)).g;
+  cover = mix(cover, smoothstep(0.04, 0.8, cover), warpOn);
+#else
+  float cover = texture2D(uAuxMap, sphereUV(o)).g;
+#endif
   if (octaves > 0.0) {
     float dn = fbm(o * uRadius * uDetailFreq * 0.6, int(ceil(octaves)));
     cover = clamp(cover + dn * detail * cover * (1.0 - cover) * 1.8, 0.0, 1.0);

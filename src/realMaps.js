@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EarthDetail } from './earthDetail';
 
 // The real faces of the bodies for the realistic mode: global maps from spacecraft, public domain (NASA, USGS; the
 // sources are listed in public/maps/QUELLEN.md). They replace the career's invented surfaces on the true-size
@@ -98,6 +99,13 @@ export class RealMaps {
     this.earthImages = new Map();
     this.loading = false;
     this.done = [];
+    // Fine tiles under the ship, streamed while flying low over Earth
+    try {
+      this.earthDetail = new EarthDetail(sim, this.body('Earth'));
+    } catch (e) {
+      console.warn(e);
+      this.earthDetail = null;
+    }
     this.load().catch((e) => console.warn(e));
   }
 
