@@ -1105,6 +1105,7 @@ class Game {
     if (!(this.ship.isDocked && this.ui.stationUI.isOpen)) this.composer.render(delta);
     if (this.photo.active) this.photo.afterRender();
     if (this.simRunning && !this.surface.active) this.missileCam.render(delta);
+    if (real) real.scan.renderMini();
   }
 
   // One line under the altimeter: what the air is doing to the ship, or where its free fall leads

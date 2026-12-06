@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { displayName } from './names';
 import { sfx } from './sfx';
+import { TargetMiniature } from './targetMiniature';
 
-// The sight scan of the realistic mode: whatever the nose points at is framed by corner brackets, and its name and
-// distance stand beside the sight. Keeping the sight on it for a moment locks it as the target (X then flies
+// The sight scan of the realistic mode: whatever the nose points at is framed by corner brackets, and its name,
+// distance and a miniature of it (planet, moon or station, see targetMiniature.js) stand beside the sight. Keeping the sight on it for a moment locks it as the target (X then flies
 // there); the star map (N) picks targets that are not in view. No more cycling through bodies with T.
 
 const LOCK_TIME = 0.9;       // seconds on the sight before a body becomes the target
@@ -34,9 +35,12 @@ export class SightScan {
     root.innerHTML = `
       <div class="ss-box"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
       <div class="ss-card">
-        <div class="ss-name"></div>
-        <div class="ss-dist"></div>
-        <div class="ss-lock-bar"><i></i></div>
+        <div class="ss-mini"><canvas></canvas></div>
+        <div class="ss-text">
+          <div class="ss-name"></div>
+          <div class="ss-dist"></div>
+          <div class="ss-lock-bar"><i></i></div>
+        </div>
       </div>`;
     sim.hud.root.appendChild(root);
     this.el = {
@@ -47,6 +51,12 @@ export class SightScan {
       dist: root.querySelector('.ss-dist'),
       lockBar: root.querySelector('.ss-lock-bar i'),
     };
+    this.mini = new TargetMiniature(sim, root.querySelector('.ss-mini canvas'));
+  }
+
+  // After the frame is drawn: the miniature of what the scan shows
+  renderMini() {
+    this.mini.render(this.focus && !this.el.root.classList.contains('hidden') ? this.focus : null);
   }
 
   // Every frame, after the bodies and the camera are placed. show: whether the cockpit's displays are up at all.
@@ -154,8 +164,8 @@ export class SightScan {
     this.el.box.style.transform = `translate(${x - size / 2}px, ${y - size / 2}px)`;
     this.el.box.style.width = this.el.box.style.height = `${size}px`;
     // The label left of the sight (on the right sits the stand-up prompt), unless the body itself stands there
-    const cw = this.el.card.offsetWidth || 140;
-    const ch = this.el.card.offsetHeight || 50;
+    const cw = this.el.card.offsetWidth || 220;
+    const ch = this.el.card.offsetHeight || 76;
     let cx = Math.min(sx - SIGHT_R, x - size / 2) - 18 - cw;
     const flip = x < sx - SIGHT_R;
     if (flip) cx = Math.max(sx + SIGHT_R + 180, x + size / 2 + 16);
