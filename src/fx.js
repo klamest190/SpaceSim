@@ -64,6 +64,52 @@ const ringTexture = () => canvasTexture(128, (g, n) => {
   g.fillRect(0, 0, n, n);
 });
 
+// A four-pointed star with a soft core: the flash of a gun or the first instant of a blast
+const starTexture = () => canvasTexture(128, (g, n) => {
+  const c = n / 2;
+  const core = g.createRadialGradient(c, c, 0, c, c, c * 0.5);
+  core.addColorStop(0, 'rgba(255,255,255,1)');
+  core.addColorStop(0.25, 'rgba(255,255,255,0.55)');
+  core.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = core;
+  g.fillRect(0, 0, n, n);
+  g.globalCompositeOperation = 'lighter';
+  [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4].forEach((a, i) => {
+    g.save();
+    g.translate(c, c);
+    g.rotate(a);
+    const len = i < 2 ? c : c * 0.55;
+    const w = i < 2 ? n * 0.035 : n * 0.022;
+    const ray = g.createLinearGradient(-len, 0, len, 0);
+    ray.addColorStop(0, 'rgba(255,255,255,0)');
+    ray.addColorStop(0.5, `rgba(255,255,255,${i < 2 ? 0.9 : 0.5})`);
+    ray.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = ray;
+    g.beginPath();
+    g.ellipse(0, 0, len, w, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  });
+});
+
+// A long horizontal lens streak (anamorphic flare) for big flashes
+const streakTexture = () => canvasTexture(256, (g, n) => {
+  const c = n / 2;
+  const grad = g.createLinearGradient(0, 0, n, 0);
+  grad.addColorStop(0, 'rgba(255,255,255,0)');
+  grad.addColorStop(0.5, 'rgba(255,255,255,1)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.beginPath();
+  g.ellipse(c, c, c, n * 0.012, 0, 0, Math.PI * 2);
+  g.fill();
+  const glow = g.createRadialGradient(c, c, 0, c, c, n * 0.08);
+  glow.addColorStop(0, 'rgba(255,255,255,0.8)');
+  glow.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, n, n);
+});
+
 export class FX {
   constructor(scene) {
     this.scene = scene;
@@ -73,6 +119,8 @@ export class FX {
     this.fireTextures = [fireballTexture(11), fireballTexture(4242), fireballTexture(77777)];
     this.softTex = softTexture();
     this.ringTex = ringTexture();
+    this.starTex = starTexture();
+    this.streakTex = streakTexture();
 
     this.buildSprites();
     this.buildDebris();
@@ -89,6 +137,10 @@ export class FX {
       return { light, life: 0, max: 1, peak: 0 };
     });
     this.nextLight = 0;
+    // The player's guns light up the nose for a blink when they fire
+    this.muzzleLight = new THREE.PointLight(0xffffff, 0, 6, 2);
+    this.muzzleLight.userData.life = 0;
+    this.root.add(this.muzzleLight);
   }
 
   // --- fireball / glow / ring sprites ------------------------------------------------------
@@ -496,10 +548,23 @@ export class FX {
     entry.peak = peak;
   }
 
-  // A ship dying: white core flash, rolling fire, shock ring, flying pieces. size is about the ship's radius.
+  // A ship dying: white core flash with a lens streak, rolling fire, shock ring, flying pieces, glowing embers
+  // and a pall of smoke that lingers after the fire is out. size is about the ship's radius.
   explosion(pos, size = 3, vel = null) {
     const v = vel ? tmp.copy(vel).multiplyScalar(0.5).clone() : new THREE.Vector3();
     this.puff(pos, { color: 0xffffff, hdr: 5, from: size * 1.2, to: size * 5, life: 0.28, vel: v });
+    this.puff(pos, { tex: this.starTex, color: 0xfff0d8, hdr: 3, from: size * 3, to: size * 7, life: 0.22, vel: v });
+    const streak = this.puff(pos, { tex: this.streakTex, color: 0xffd8a0, hdr: 2.2, from: size * 9, to: size * 14, life: 0.35, vel: v });
+    streak.sprite.material.rotation = 0;
+    // a second, later pop inside the fireball
+    this.puff(pos.clone().add(tmp2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(size)), { color: 0xffc070, hdr: 3.2, from: size, to: size * 3.5, life: 0.35, vel: v, fadeIn: 0.35 });
+    // embers drifting out and cooling
+    this.sparks(pos, Math.min(40, 10 + Math.round(size * 5)), 6 + size * 2.5, { color: 0xff6a1a, hdr: 2.4, life: 2.6, vel: v });
+    // smoke where the fireball was
+    for (let i = 0, n = Math.min(10, 3 + Math.round(size * 1.5)); i < n; i++) {
+      const at = pos.clone().add(tmp2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(size * 1.8));
+      this.smoke(at, { vel: tmp2.clone().multiplyScalar(0.6).add(v), from: size * 0.8, to: size * (3 + Math.random() * 2), life: 3.5 + Math.random() * 2.5, shade: 0.3, alpha: 0.5 });
+    }
     this.puff(pos, { tex: this.ringTex, color: 0xffb070, hdr: 2.2, from: size * 0.8, to: size * 11, life: 0.7, vel: v });
     if (size > 5) this.puff(pos, { tex: this.ringTex, color: 0x70b0ff, hdr: 1.6, from: size, to: size * 7, life: 0.5, vel: v });
     const blobs = Math.min(16, 5 + Math.round(size * 1.3));
@@ -522,9 +587,28 @@ export class FX {
     this.flashLight(pos, 40 + size * 18, 0.6);
   }
 
+  // A gun firing: a star of light at the muzzle in the bolt's colour around a white-hot point, and on the player's
+  // own guns a blink of light on the nose and a few sparks thrown forward
+  muzzle(pos, dir, color, own = false) {
+    const hex = color.getHex();
+    this.puff(pos, { tex: this.starTex, color: hex, hdr: 1.6, from: own ? 0.9 : 1.2, to: own ? 1.6 : 2.2, life: 0.07 });
+    this.puff(pos, { color: 0xffffff, hdr: 1.8, from: 0.25, to: 0.5, life: 0.05 });
+    if (!own) return;
+    this.sparks(pos, 3, 14, { color: hex, hdr: 1.6, dir, spread: 0.35, life: 0.18 });
+    const l = this.muzzleLight;
+    l.position.copy(pos);
+    l.color.copy(color).multiplyScalar(1 / Math.max(color.r, color.g, color.b, 1e-3));
+    l.intensity = 9;
+    l.userData.life = 0.07;
+  }
+
+  // A bolt on bare hull: a white flash, a spray of sparks and molten drops that glow on, a wisp of smoke
   hullHit(pos, vel) {
-    this.sparks(pos, 8, 16, { vel, life: 0.5 });
-    this.puff(pos, { tex: this.fireTextures[0], color: 0xff8030, hdr: 2.2, from: 0.4, to: 1.5, life: 0.22, vel });
+    this.puff(pos, { tex: this.starTex, color: 0xffe0b0, hdr: 2.2, from: 0.6, to: 1.6, life: 0.09, vel });
+    this.sparks(pos, 10, 18, { vel, life: 0.5 });
+    this.sparks(pos, 5, 6, { color: 0xff7020, hdr: 2.2, vel, life: 1.4 });
+    this.puff(pos, { tex: this.fireTextures[0], color: 0xff8030, hdr: 2.2, from: 0.4, to: 1.6, life: 0.24, vel });
+    this.smoke(pos, { vel: vel ? tmp.copy(vel).multiplyScalar(0.9) : null, from: 0.3, to: 1.6, life: 1.2, shade: 0.4, alpha: 0.3 });
   }
 
   rockHit(pos, normal) {
@@ -564,6 +648,12 @@ export class FX {
       tmp.copy(ship.velocity);
       if (!ship.isWarping) tmp.sub(ship.frameVelocity);
       this.updateDust(camera, tmp);
+    }
+    const ml = this.muzzleLight;
+    if (ml.userData.life > 0) {
+      ml.userData.life -= dt;
+      if (ml.userData.life <= 0) ml.intensity = 0;
+      else ml.intensity *= 0.6;
     }
     for (const entry of this.lights) {
       if (entry.life <= 0) continue;

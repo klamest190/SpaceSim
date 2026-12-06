@@ -11,7 +11,7 @@ import { displayName } from './names';
 import { controls } from './controls';
 import { spaceAudio } from './audio';
 import { music } from './music';
-import { units, formatSpeed } from './units';
+import { units } from './units';
 import { RealMaps } from './realMaps';
 import { RealSwarm } from './realSwarm';
 import { StarMap } from './starMap';
@@ -22,6 +22,8 @@ import { CAREER_ENABLED } from './modes';
 import { assignGravity, groundRadius, OrbitView } from './realGravity';
 import { RealCrafts, CRAFT_FRAME_KM } from './realCraft';
 import { OrbitPlanner } from './orbitPlanner';
+import { SightScan } from './sightScan';
+import { HyperJump } from './hyperJump';
 
 // The realistic mode: the career's own ship (cockpit, instruments, lasers, missiles, walking through it, all of it)
 // in the real solar system, 1:1. No stations, no other ships, no pirates, no missions: the Sun, the eight planets and
@@ -34,13 +36,13 @@ import { OrbitPlanner } from './orbitPlanner';
 // (1 unit = 10 m); every frame its movement there is added to its true position here, measured from the body it
 // moves with. This module draws the true solar system first, from a camera that follows the game's camera, and the
 // game draws the ship, the cockpit and its shots over it. The ship is lit by the true Sun and the nearest body.
-// Long distances: X flies the ship to the target (the target can be chosen with T, R, Pos1 or the list on the left).
+// Long distances: X flies the ship to the target. Targets come from the star map (N), Pos1, or the sight: what the
+// nose points at is scanned (sightScan.js) and becomes the target when the sight stays on it for a moment (or on R).
 //
 // Started from the start screen with ?modus=real; the career's save is never read or written.
 
 const KM = 100;                          // kilometres per unit here: Earth's radius is 63.7 units, an AU 1.5 million
 const AU_KM = 149597870.7;
-const C_KM_S = 299792.458;
 const TO_REAL = AU_KM / KM / GAME_AU;    // ephemeris.js works in the career's units (1 unit = 100.000 km)
 const EARTH_MOON_MASS = 81.3006;         // Earth's mass over the Moon's: Earth sits off the barycentre by 1/82.3 of the way
 const SKY_SCALE = 10000;                 // the star sphere pushed out past Neptune (its meshes are 1e5 units)
@@ -51,9 +53,12 @@ const L2R = LOCAL_M / 1000 / KM;         // ship-world units -> units here
 // starburst over half the screen
 const GLARE_KEEP = 0.3;
 const ARRIVE_SUN_ANGLE = 40 * DEG;       // a flight ends this far round from the line to the Sun: a lit gibbous
-const AIM_TURN = 3 * DEG;                // as in the career: the nose must turn this far before aiming picks a target
 const AIM_CONE = 10 * DEG;
 const RECENTER = 20000;
+// The jump (X): the nose swings onto the target and the ship leaps straight off, tearing away from where it was,
+// and slows again on the way in (see startGoto)
+const DEPART_FROM = 0.02;                // units (2 km): the first leap away from the start, from which it speeds up
+const DEPART_SHARE = 0.3;                // share of the jump spent getting away; the rest goes into arriving
 // The cruise drive: at true distances the ship's own 640 m/s would take a week to the Moon. Its movement counts for
 // more the higher it is over the nearest surface: at full thrust it covers about a fifth of that height per second,
 // so it crosses any gap in seconds and slows by itself on the way in; close to the ground it flies at its own speed.
@@ -248,28 +253,6 @@ function fmtDist(km) {
   return `${fmtNum(km / AU_KM, km < 10 * AU_KM ? 3 : 2)} AE`;
 }
 
-function fmtLightTime(km) {
-  const s = km / C_KM_S;
-  if (s < 1) return `${fmtNum(s * 1000)} ms`;
-  if (s < 60) return `${fmtNum(s, 1)} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
-  return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
-}
-
-function fmtDuration(days) {
-  const d = Math.abs(days);
-  if (d < 2) return `${fmtNum(d * 24, 1)} h`;
-  if (d < 800) return `${fmtNum(d, 1)} Tage`;
-  return `${fmtNum(d / 365.25, 1)} Jahre`;
-}
-
-function fmtAngle(rad) {
-  const deg = rad / DEG;
-  if (deg >= 1) return `${fmtNum(deg, 2)}°`;
-  if (deg * 60 >= 1) return `${fmtNum(deg * 60, 1)}′`;
-  return `${fmtNum(deg * 3600, 1)}″`;
-}
-
 export class RealSim {
   constructor(game) {
     this.game = game;
@@ -318,6 +301,8 @@ export class RealSim {
     this.envProbe = new EnvProbe(this.renderer, this, this.sunPower);
     this.eyes = new EyeAdaptation(this);
     this.buildHud();
+    this.scan = new SightScan(this, { fmtDist }, KM);
+    this.hyper = new HyperJump(game);
     this.bindKeys();
     this.updateBodies();
     assignGravity(this.planets, this.sun, KM);
@@ -920,7 +905,7 @@ export class RealSim {
       return;
     }
     if (!this.target) {
-      g.hud.toast('Erst ein Ziel wählen: T, R oder die Sternenkarte (N)', 'info');
+      g.hud.toast('Erst ein Ziel wählen: Sternenkarte (N) oder einen Körper ins Visier nehmen', 'info');
       return;
     }
     this.startGoto(this.target);
@@ -959,26 +944,51 @@ export class RealSim {
       g.camera.position.sub(shift);
       this.lastLocal.copy(ship.position);
     }
+    // The flight is planned in log distance. Going in, the distance to the target shrinks by the same factor each
+    // moment, so the ship slows by itself as it closes in. Setting out, the distance from the start grows the same
+    // way from a few metres, so it gathers speed; the two meet halfway (flyGoto gives the first part DEPART_SHARE
+    // of the time). Already close, or leaving outwards: one log sweep from here to there.
+    const turn = this.shipForward().angleTo(_v.copy(from).negate());
+    const plan = {};
+    if (dist > endDist * 1.6) {
+      plan.mid = dist / 2;
+      plan.sMin = Math.min(DEPART_FROM, plan.mid * 0.01);
+      plan.out = Math.log(plan.mid / plan.sMin);
+      plan.in = Math.log(plan.mid / endDist);
+    }
+    const span = plan.out ? plan.out + plan.in : Math.abs(Math.log(dist / endDist));
     this.goto = {
       target: t,
-      t: 0,
-      dur: THREE.MathUtils.clamp(3 + Math.log10(Math.max(dist / endDist, 1)) * 1.1, 3, 10),
+      phase: 'align',
+      time: 0,
+      align: THREE.MathUtils.clamp(0.35 + (turn / Math.PI) * 1.2, 0.4, 1.6),
+      travel: THREE.MathUtils.clamp(4 + span * 0.2, 5, 10),
+      reach: THREE.MathUtils.clamp((Math.log10(dist * KM) - 2) / 3, 0.35, 1),
+      turnK: 0,
+      level: 0,
       fromDir: from.clone().normalize(),
       toDir: endDir,
+      r0: dist,
+      endDist,
+      plan,
       fromLog: Math.log(Math.max(dist, 1e-6)),
       toLog: Math.log(endDist),
       fromQuat: ship.quaternion.clone(),
+      exited: false,
     };
     this.setFrame(t);
     ship.velocity.set(0, 0, 0);
     ship.throttle = 0;
     ship.realCruise = true;
-    g.hud.toast(`Flug zu ${displayName(t.name)} · [X] abbrechen`, 'info');
+    g.hud.toast(`Sprung zu ${displayName(t.name)} · [X] abbrechen`, 'info');
   }
 
   endGoto(message) {
     const to = this.goto && this.goto.target;
+    // Called off in the jump: the rush dies away (still turning the nose, nothing has happened yet)
+    if (this.goto && this.goto.phase === 'jump' && !this.goto.exited) this.exitJump();
     this.goto = null;
+    spaceAudio.setHyper(0, false);
     this.game.ship.realCruise = false;
     // With true gravity the flight ends on a circular orbit, not hanging still over the body; beside a spacecraft
     // the ship flies on with it
@@ -1036,25 +1046,72 @@ export class RealSim {
     ship.rotationSpeed.roll = 0;
     const up = _up.set(0, 1, 0).applyQuaternion(ship.quaternion);
     const look = _q.setFromRotationMatrix(_m.lookAt(this.shipPos, this.goto.target.group.position, up));
-    ship.quaternion.slerpQuaternions(this.goto.fromQuat, look, THREE.MathUtils.smoothstep(this.goto.t, 0, 0.3));
+    ship.quaternion.slerpQuaternions(this.goto.fromQuat, look, this.goto.turnK);
     ship.mesh.quaternion.copy(ship.quaternion);
   }
 
+  // One step of the jump: swing the nose round, then leap off and fly the planned sweep (see startGoto)
   flyGoto(dt) {
     const g = this.goto;
-    g.t = Math.min(1, g.t + dt / g.dur);
-    const k = g.t * g.t * g.t * (g.t * (g.t * 6 - 15) + 10); // smootherstep
-    const r = Math.exp(THREE.MathUtils.lerp(g.fromLog, g.toLog, k));
+    const ship = this.game.ship;
+    g.time += dt;
+    if (g.phase === 'align') {
+      g.turnK = THREE.MathUtils.smootherstep(g.time / g.align, 0, 1);
+      if (g.time >= g.align) {
+        g.phase = 'jump';
+        g.time = 0;
+        spaceAudio.hyperEnter();
+      }
+      return;
+    }
+    g.turnK = 1;
+    // In the jump
+    const tau = Math.min(1, g.time / g.travel);
+    const p = g.plan;
+    let r;
+    let turn;
+    // How strongly the jump shows (streaks, tunnel, drone): it flares up as the ship leaps off, holds, and fades
+    // as it slows on the way in. A short hop shows only a taste of it.
+    let level;
+    if (p.out && tau < DEPART_SHARE) {
+      // Setting out: the log distance from the start grows steadily, so the ship is off at once and ever faster
+      const u = tau / DEPART_SHARE;
+      r = g.r0 - p.sMin * Math.exp(p.out * u);
+      turn = 0;
+      level = THREE.MathUtils.smoothstep(u, 0, 0.5);
+    } else if (p.out) {
+      // Going in: the log distance to the target falls fast at first and ever slower, so it brakes to a stop
+      const v = (tau - DEPART_SHARE) / (1 - DEPART_SHARE);
+      const x = 1 - (1 - v) * (1 - v);
+      r = p.mid * Math.exp(-p.in * x);
+      turn = THREE.MathUtils.smoothstep(x, 0, 1);
+      level = 1 - THREE.MathUtils.smoothstep(v, 0.3, 0.95);
+    } else {
+      const q = THREE.MathUtils.smoothstep(tau, 0, 1);
+      r = Math.exp(THREE.MathUtils.lerp(g.fromLog, g.toLog, q));
+      turn = q;
+      level = Math.sin(Math.PI * tau);
+    }
     // The direction turns along the great circle between start and end
     const ang = g.fromDir.angleTo(g.toDir);
     const dir = _v.copy(g.fromDir);
     if (ang > 1e-5) {
       const axis = _w.crossVectors(g.fromDir, g.toDir);
       if (axis.lengthSq() < 1e-12) axis.set(0, 1, 0);
-      dir.applyAxisAngle(axis.normalize(), ang * k);
+      dir.applyAxisAngle(axis.normalize(), ang * turn);
     }
     this.offset.copy(dir).multiplyScalar(r);
-    if (g.t >= 1) this.endGoto(`${displayName(g.target.name)} erreicht`);
+    g.level = level * g.reach;
+    spaceAudio.setHyper(g.level, true);
+    ship.shake = Math.max(ship.shake, 0.05 + 0.12 * g.level);
+    // Falling out: the rush dies away as it slows, a moment before it stops
+    if (!g.exited && tau > 1 - (1 - DEPART_SHARE) * 0.3) this.exitJump();
+    if (tau >= 1) this.endGoto(`${displayName(g.target.name)} erreicht`);
+  }
+
+  exitJump() {
+    this.goto.exited = true;
+    spaceAudio.hyperExit();
   }
 
   // ----- targets -------------------------------------------------------------------------------
@@ -1077,14 +1134,6 @@ export class RealSim {
 
   shipForward(out = new THREE.Vector3()) {
     return out.set(0, 0, -1).applyQuaternion(this.game.ship.quaternion);
-  }
-
-  // T: the bodies ordered by how close they are to the crosshair, one after the other
-  cycleTarget() {
-    const fwd = this.shipForward();
-    const list = this.planets.concat(this.crafts.targetable()).sort((a, b) => this.dirTo(b).dot(fwd) - this.dirTo(a).dot(fwd));
-    const i = list.indexOf(this.target);
-    this.selectTarget(i < 0 ? list[0] : list[(i + 1) % list.length]);
   }
 
   dirTo(p, out = new THREE.Vector3()) {
@@ -1129,19 +1178,6 @@ export class RealSim {
     const t = this.bodyUnderCrosshair(this.shipForward());
     if (t) this.selectTarget(t, announce);
     return !!t;
-  }
-
-  // As in the career: turning the nose onto a body makes it the target
-  updateAimedTarget() {
-    const g = this.game;
-    if (this.goto || g.ship.isDestroyed) return;
-    const fwd = this.shipForward();
-    if (!g.aimReference) g.aimReference = fwd.clone();
-    if (fwd.angleTo(g.aimReference) < AIM_TURN) return;
-    const aimed = this.bodyUnderCrosshair(fwd);
-    if (!aimed || aimed === this.target) return;
-    if (this.target && fwd.angleTo(this.dirTo(this.target)) < AIM_CONE) return;
-    this.selectTarget(aimed, false);
   }
 
   // How much the ship's movement counts for out here (see CRUISE_SHARE); the speed readouts show the true speed
@@ -1220,6 +1256,7 @@ export class RealSim {
     if (!this.goto) ship.realCruise = !!this.holdBurn;
     this.toSun.copy(this.shipPos).negate().normalize();
 
+    this.hyper.update(frameTime, this.goto ? this.goto.level : 0);
     this.syncCamera();
     this.lander.place();
     this.updateProxies();
@@ -1489,14 +1526,13 @@ export class RealSim {
         <div class="rs-keys"><b>N</b> Sternenkarte · <b>X</b> hinfliegen<br><b>, .</b> Zeit · <b>F2</b> Anzeigen aus<span id="rs-key-hold"><br><b>B</b> Bahn halten</span></div>
         <div class="rs-land hidden" id="rs-land"></div>
       </div>
-      <div class="rs-panel rs-info" id="rs-info"></div>`;
+`;
     document.body.appendChild(root);
     this.hud = {
       root,
       date: root.querySelector('#rs-date'),
       rate: root.querySelector('#rs-rate'),
       drive: root.querySelector('#rs-drive'),
-      info: root.querySelector('#rs-info'),
       land: root.querySelector('#rs-land'),
       keyHold: root.querySelector('#rs-key-hold'),
     };
@@ -1540,6 +1576,7 @@ export class RealSim {
     if (this.clean && (g.ship.cameraMode === 'cockpit' || !g.simRunning)) this.setClean(false);
     const show = g.simRunning && !(g.photo && g.photo.active) && !g.onFoot.active;
     this.hud.root.classList.toggle('hidden', !show);
+    this.scan.update(frameTime, show && !this.clean);
     if (!show) return;
 
     // Which bodies the HUD may mark (ui.js asks markerVisible): not behind another body, not a moon crowding its
@@ -1602,41 +1639,6 @@ export class RealSim {
       this.hud.land.classList.toggle('hidden', !landText);
     }
 
-
-    const t = this.target;
-    if (!t) {
-      this.hud.info.classList.add('hidden');
-      return;
-    }
-    this.hud.info.classList.remove('hidden');
-    if (t.isCraft) {
-      this.hud.info.innerHTML = this.crafts.infoHtml(t, fmtDist);
-      return;
-    }
-    const d = t.group.position.distanceTo(this.shipPos);
-    const km = d * KM;
-    const ang = 2 * Math.asin(Math.min(1, t.radius / d));
-    let lit = '';
-    if (t !== this.sun) {
-      const toSun = _v.copy(t.group.position).negate().normalize();
-      const toShip = _w.copy(this.shipPos).sub(t.group.position).normalize();
-      lit = ` · beleuchtet <b>${fmtNum(50 * (1 + toSun.dot(toShip)))} %</b>`;
-    }
-    const year = t.parent ? t.orbit.P : t.data.orbitPeriod;
-    const day = t.parent ? null : t.info.rot;
-    const kind = t.parent ? `Mond von ${displayName(t.parent.name)}` : t.info.kind;
-    const fact = t.data.details && t.data.details.funFact;
-    const ov = g.ship.orbitVelocity;
-    const speed = this.goto ? '' : ov ? `<p>Bahngeschwindigkeit <b>${formatSpeed(ov.length())}</b> um ${displayName(this.frame.name)}</p>`
-      : `<p>Fahrt <b>${formatSpeed(g.ship.velocity.length())}</b></p>`;
-    this.hud.info.innerHTML = `
-      <div class="rs-title">${displayName(t.name).toUpperCase()} <span class="rs-dim">${kind}</span></div>
-      <p>Entfernung <b>${fmtDist(km)}</b> · Licht <b>${fmtLightTime(km)}</b></p>
-      <p>Durchmesser <b>${fmtNum(t.data.realRadius * 2)} km</b> · am Himmel <b>${fmtAngle(ang)}</b>${lit}</p>
-      ${year ? `<p>${t.parent ? 'Umlauf' : 'Jahr'} <b>${fmtDuration(year)}</b>${day ? ` · Tag <b>${fmtDuration(Math.abs(day) / 24)}</b>` : t.parent ? ' · gebunden' : ''}</p>` : day ? `<p>Drehung <b>${fmtDuration(day / 24)}</b></p>` : ''}
-      ${speed}
-      ${t === this.earth && this.swarm && this.swarm.count ? `<p class="rs-dim">Im Orbit: ${this.swarm.summary()}</p>` : ''}
-      ${fact ? `<p class="rs-fact">${fact}</p>` : ''}`;
   }
 }
 

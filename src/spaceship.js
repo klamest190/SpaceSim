@@ -608,7 +608,7 @@ export class Spaceship {
     GUN_MUZZLES.forEach((m) => {
       const pos = m.clone().applyQuaternion(this.quaternion).add(this.position);
       const dir = aim.clone().sub(pos).normalize();
-      this.game.combat.fireBolt(this, pos, dir, { speed: BOLT_SPEED, damage: this.laserDamage, life: GUN_RANGE / BOLT_SPEED, color: BOLT_COLORS.player, width: 0.055, length: 3 });
+      this.game.combat.fireBolt(this, pos, dir, { speed: BOLT_SPEED, damage: this.laserDamage, life: GUN_RANGE / BOLT_SPEED, color: BOLT_COLORS.player, width: 0.06, length: 5 });
     });
   }
 

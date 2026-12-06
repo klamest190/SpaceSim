@@ -341,9 +341,9 @@ class Game {
   setupControlBinds() {
     controls.onPress('t', () => {
       if (!this.flying()) return;
+      // The realistic mode has no cycling: the sight scans what the nose points at, the star map picks the rest
       if (this.real) {
-        this.real.cycleTarget();
-        spaceAudio.playBeep();
+        if (!this.paused) this.ui.navMap.toggle();
         return;
       }
       const extra = this.npcs.ships.filter((n) => n.pos.distanceTo(this.ship.position) < this.ship.sensorRange);
@@ -986,8 +986,8 @@ class Game {
       const low = this.surface.active;
       if (this.warpState && !real) this.updateWarpJump(delta);
       if (!low) {
-        if (real) real.updateAimedTarget();
-        else this.updateAimedTarget();
+        // (the realistic mode's sight scan locks targets itself, realSim.scan)
+        if (!real) this.updateAimedTarget();
       }
       if (low) {
         // Atmospheric flight: the ship flies and is filmed in local terms, then goes back to its point in space

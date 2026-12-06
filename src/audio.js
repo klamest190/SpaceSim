@@ -129,6 +129,8 @@ class SpaceAudio {
           b5 = -0.7616 * b5 - white * 0.016898;
           d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
           b6 = white * 0.115926;
+        } else if (kind === 'crackle') {
+          d[i] = Math.random() < 0.004 ? (Math.random() * 2 - 1) * (0.4 + Math.random() * 0.6) : 0;
         } else if (kind === 'brown') {
           last = (last + 0.02 * white) / 1.02;
           d[i] = last * 3.5;
@@ -209,6 +211,54 @@ class SpaceAudio {
 
   ramp(param, value, time = 0.12) {
     param.setTargetAtTime(value, this.now, time / 3);
+  }
+
+  // A soft clipper (tanh), for weight without harshness; curves are shared by drive
+  shaper(drive = 2) {
+    this.curves = this.curves || {};
+    if (!this.curves[drive]) {
+      const n = 1024;
+      const c = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = (i / (n - 1)) * 2 - 1;
+        c[i] = Math.tanh(x * drive) / Math.tanh(drive);
+      }
+      this.curves[drive] = c;
+    }
+    const w = this.ctx.createWaveShaper();
+    w.curve = this.curves[drive];
+    w.oversample = '2x';
+    return w;
+  }
+
+  // A one-shot voice: an oscillator with a pitch glide through an envelope, into dest
+  voice(dest, t, type, f0, f1, glide, attack, level, decay, detune = 0) {
+    const o = this.osc(type, f0);
+    o.detune.value = detune;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + glide);
+    const g = this.gain();
+    this.envelope(g.gain, t, attack, Math.max(0.0002, level), decay);
+    o.connect(g).connect(dest);
+    o.start(t);
+    o.stop(t + attack + decay + 0.05);
+    return o;
+  }
+
+  // A one-shot of filtered noise into dest; the filter may sweep (fTo over sweep seconds)
+  hiss(dest, t, kind, type, f0, q, attack, level, decay, fTo = 0, sweep = 0) {
+    const n = this.noiseSource(kind);
+    const fl = this.filter(type, f0, q);
+    if (fTo) {
+      fl.frequency.setValueAtTime(f0, t);
+      fl.frequency.exponentialRampToValueAtTime(fTo, t + (sweep || attack + decay));
+    }
+    const g = this.gain();
+    this.envelope(g.gain, t, attack, Math.max(0.0002, level), decay);
+    n.connect(fl).connect(g).connect(dest);
+    n.start(t, Math.random() * 2);
+    n.stop(t + attack + decay + 0.05);
+    return n;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -430,58 +480,66 @@ class SpaceAudio {
     this.droidChirp(this.now, { notes: 2 + Math.floor(Math.random() * 2), step: 0.03, level: 0.12 });
   }
 
-  // Blasters: the struck-cable "pew". A few metallic partials fall in pitch at slightly different
-  // speeds (the dispersion that makes it sing), FM adds the steel ring, a click gives the snap.
+  // Blasters, layered like film sound, one voice per gun a few milliseconds apart:
+  // - a hard electric snap (the transient), - a resonant "zew": a saw falling through a closing resonant filter,
+  // - the struck-cable "pew": metallic partials falling at different speeds (the dispersion that makes it sing),
+  // - a short arc buzz, - and the capacitor bank discharging as a driven thump in the frame under the pilot.
+  // Every shot a little different in pitch and colour, so a long burst never machine-guns the same sample.
   playLaserFire() {
     if (!this.initialized || this.muted) return;
     const t0 = this.now;
+    this.laserVar = ((this.laserVar || 0) + 1 + Math.floor(Math.random() * 2)) % 5;
+    const colour = 0.94 + this.laserVar * 0.03;
     [-1, 1].forEach((side, i) => {
-      const t = t0 + i * 0.04;
-      const pan = side * 0.5;
-      const pitch = 1 + (Math.random() - 0.5) * 0.08;
-      const voice = this.gain(1);
-      this.out(voice, { pan, reverb: 0.22 });
+      const t = t0 + i * 0.035 + Math.random() * 0.006;
+      const pan = side * (0.42 + Math.random() * 0.1);
+      const pitch = colour * (1 + (Math.random() - 0.5) * 0.05);
+      const v = this.gain(0.5);
+      this.out(v, { pan, reverb: 0.2 });
 
-      // dispersive partials: higher ones drop faster
-      [[1, 0.2, 0.16], [1.52, 0.15, 0.08], [2.31, 0.11, 0.045]].forEach(([ratio, fall, level]) => {
-        const f0 = 2400 * pitch * ratio;
-        const o = this.osc('sine', f0);
-        o.frequency.setValueAtTime(f0, t);
-        o.frequency.exponentialRampToValueAtTime(f0 * 0.085, t + fall);
-        // steel ring: an inharmonic modulator whose depth dies quickly
+      // snap
+      this.hiss(v, t, 'white', 'highpass', 3800, 0.7, 0.0006, 0.16, 0.014);
+      this.hiss(v, t, 'white', 'bandpass', 7200 * pitch, 1.4, 0.001, 0.07, 0.035);
+
+      // zew: two detuned saws through a resonant lowpass that snaps shut
+      const zf = this.filter('lowpass', 7500, 9);
+      zf.frequency.setValueAtTime(8200 * pitch, t);
+      zf.frequency.exponentialRampToValueAtTime(520, t + 0.15);
+      const zg = this.gain(0.7);
+      zf.connect(zg).connect(v);
+      [-9, 9].forEach((det) => this.voice(zf, t, 'sawtooth', 1750 * pitch, 150, 0.17, 0.002, 0.05, 0.17, det));
+
+      // pew: dispersive partials with a steel ring that dies fast
+      [[1, 0.19, 0.11], [1.52, 0.14, 0.055], [2.31, 0.1, 0.03]].forEach(([ratio, fall, level]) => {
+        const f0 = 2500 * pitch * ratio;
+        const o = this.voice(v, t, 'sine', f0, f0 * 0.08, fall, 0.0015, level, fall + 0.04);
         const mod = this.osc('sine', f0 * 1.41);
         mod.frequency.setValueAtTime(f0 * 1.41, t);
-        mod.frequency.exponentialRampToValueAtTime(f0 * 0.12, t + fall);
-        const modDepth = this.gain(0);
-        modDepth.gain.setValueAtTime(f0 * 0.6, t);
-        modDepth.gain.exponentialRampToValueAtTime(1, t + fall * 0.7);
-        mod.connect(modDepth).connect(o.frequency);
-        const g = this.gain();
-        this.envelope(g.gain, t, 0.0015, level, fall + 0.05);
-        o.connect(g).connect(voice);
-        o.start(t);
+        mod.frequency.exponentialRampToValueAtTime(f0 * 0.11, t + fall);
+        const md = this.gain(0);
+        md.gain.setValueAtTime(f0 * 0.55, t);
+        md.gain.exponentialRampToValueAtTime(1, t + fall * 0.7);
+        mod.connect(md).connect(o.frequency);
         mod.start(t);
-        o.stop(t + fall + 0.08);
         mod.stop(t + fall + 0.08);
       });
 
-      // The capacitor bank discharging: a dull knock in the frame under the pilot
-      const knock = this.osc('sine', 95);
-      knock.frequency.setValueAtTime(95, t);
-      knock.frequency.exponentialRampToValueAtTime(42, t + 0.09);
-      const knockGain = this.gain();
-      this.envelope(knockGain.gain, t, 0.002, 0.13, 0.09);
-      knock.connect(knockGain).connect(voice);
-      knock.start(t);
-      knock.stop(t + 0.12);
+      // arc buzz: noise chopped by a fast square, a hair of electricity after the shot
+      const buzz = this.gain(0);
+      const chop = this.osc('square', 95 + Math.random() * 30);
+      const chopDepth = this.gain(0.5);
+      chop.connect(chopDepth).connect(buzz.gain);
+      this.hiss(buzz, t + 0.01, 'white', 'bandpass', 2600, 2.2, 0.004, 0.05, 0.08);
+      buzz.connect(v);
+      chop.start(t);
+      chop.stop(t + 0.14);
 
-      const click = this.noiseSource('white');
-      const clickHp = this.filter('highpass', 3000, 0.7);
-      const clickGain = this.gain();
-      this.envelope(clickGain.gain, t, 0.0008, 0.14, 0.018);
-      click.connect(clickHp).connect(clickGain).connect(voice);
-      click.start(t, Math.random());
-      click.stop(t + 0.03);
+      // thump: driven, so it has weight without clipping the bus
+      const drive = this.shaper(2.5);
+      const tg = this.gain(0.8);
+      drive.connect(tg).connect(v);
+      this.voice(drive, t, 'sine', 150, 46, 0.09, 0.0015, 0.55, 0.1);
+      this.voice(drive, t, 'triangle', 62, 40, 0.06, 0.002, 0.25, 0.07);
     });
   }
 
@@ -572,6 +630,45 @@ class SpaceAudio {
     this.out(boomGain, { reverb: 0.5 });
     boom.start(now + 0.34);
     boom.stop(now + 1.5);
+  }
+
+  // ----- the jump drive (realistic mode, realSim.flyGoto) -----
+
+  // Going into the jump: a soft rush of air swelling and falling away, a low swell under it, no bang
+  hyperEnter() {
+    if (!this.initialized || this.muted) return;
+    const t = this.now;
+    const out = this.gain(1);
+    this.out(out, { reverb: 0.4 });
+    this.hiss(out, t, 'pink', 'bandpass', 500, 1.2, 0.25, 0.22, 1.3, 3200, 0.35);
+    this.voice(out, t, 'sine', 55, 38, 1.2, 0.2, 0.18, 1.1);
+  }
+
+  // Coming out of it: the rush slowing and settling
+  hyperExit() {
+    if (!this.initialized || this.muted) return;
+    const t = this.now;
+    const out = this.gain(1);
+    this.out(out, { reverb: 0.4 });
+    this.hiss(out, t, 'pink', 'bandpass', 2600, 1.2, 0.08, 0.16, 1.1, 300, 1.2);
+  }
+
+  // In the jump: the drive's drone (setupWarp) rises and opens with how fast the ship runs
+  setHyper(level, active) {
+    if (!this.initialized) return;
+    const k = active ? level : 0;
+    if (active === this.hyperActive && Math.abs(k - (this.hyperLevel || 0)) < 0.02) return;
+    const changed = active !== this.hyperActive;
+    this.hyperActive = active;
+    this.hyperLevel = k;
+    const w = this.warp;
+    const t = this.now;
+    const tc = changed ? 0.25 : 0.12;
+    w.out.gain.setTargetAtTime(active ? 0.05 + k * 0.2 : 0, t, active ? tc : 0.2);
+    w.drone.forEach((o, i) => o.frequency.setTargetAtTime([49, 49, 73.5][i] * (1 + k * 0.6), t, tc));
+    w.bands.forEach((b) => b.bp.frequency.setTargetAtTime(b.base * (1 + k * 1.4), t, tc));
+    w.whine.frequency.setTargetAtTime(1800 + k * 1400, t, tc);
+    if (changed) this.ramp(this.engine.bus.gain, active ? 0.35 : 1, 0.6);
   }
 
   // A big space-opera blast: crack, a deep double boom, roaring debris cloud, crackle,

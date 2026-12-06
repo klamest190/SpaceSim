@@ -19,6 +19,44 @@ const v2 = new THREE.Vector3();
 const v3 = new THREE.Vector3();
 const qa = new THREE.Quaternion();
 
+// The motor's exhaust: a cone of glowing gas behind the nozzle, white-blue at the throat, burning orange further
+// out, with the bright bands of shock diamonds in it, see-through at its edges and flickering
+const PLUME_LEN = 2.8;
+const NOZZLE_Z = -0.74;
+const PLUME_VERTEX = /* glsl */ `
+  varying float vAlong;
+  varying vec3 vNormal;
+  varying vec3 vView;
+  void main() {
+    vAlong = clamp((${NOZZLE_Z.toFixed(3)} - position.z) / ${PLUME_LEN.toFixed(3)}, 0.0, 1.0);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vNormal = normalize(normalMatrix * normal);
+    vView = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const PLUME_FRAGMENT = /* glsl */ `
+  uniform float uFlicker;
+  uniform float uPower;
+  varying float vAlong;
+  varying vec3 vNormal;
+  varying vec3 vView;
+  void main() {
+    float facing = abs(dot(normalize(vNormal), normalize(vView)));
+    float body = pow(facing, 1.3);
+    float a = vAlong;
+    float fade = (1.0 - smoothstep(0.25, 1.0, a * uFlicker)) * smoothstep(0.0, 0.04, a);
+    float diamonds = 0.7 + 0.3 * pow(abs(sin(a * 26.0 + 1.2)), 3.0) * (1.0 - a);
+    vec3 hot = vec3(2.6, 2.8, 3.4);
+    vec3 mid = vec3(3.2, 1.5, 0.45);
+    vec3 cool = vec3(1.2, 0.3, 0.06);
+    vec3 col = mix(hot, mid, smoothstep(0.0, 0.3, a));
+    col = mix(col, cool, smoothstep(0.35, 0.9, a));
+    float k = body * fade * diamonds * uPower;
+    gl_FragColor = vec4(col * k, k);
+  }
+`;
+
 // One shared model: white body, red warhead band, dark nose, four tail fins, a nozzle. Nose points along +Z.
 let parts = null;
 function missileParts() {
@@ -43,7 +81,19 @@ function missileParts() {
   const canard = new THREE.BoxGeometry(0.012, 0.09, 0.1);
   canard.translate(0, 0.12, 0.5);
   const canards = [0, 1, 2, 3].map((i) => canard.clone().rotateZ((i * Math.PI) / 2 + Math.PI / 4));
-  parts = { white, dark, red, body, nose, band, nozzle, fins, canards };
+  const plume = new THREE.ConeGeometry(0.2, PLUME_LEN, 20, 1, true);
+  plume.rotateX(-Math.PI / 2);
+  plume.translate(0, 0, NOZZLE_Z - PLUME_LEN / 2);
+  const plumeMat = new THREE.ShaderMaterial({
+    uniforms: { uFlicker: { value: 1 }, uPower: { value: 1 } },
+    vertexShader: PLUME_VERTEX,
+    fragmentShader: PLUME_FRAGMENT,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+    side: THREE.DoubleSide,
+  });
+  parts = { white, dark, red, body, nose, band, nozzle, fins, canards, plume, plumeMat };
   return parts;
 }
 
@@ -56,15 +106,17 @@ function buildModel(fx) {
   group.add(new THREE.Mesh(p.nozzle, p.dark));
   p.fins.forEach((g) => group.add(new THREE.Mesh(g, p.white)));
   p.canards.forEach((g) => group.add(new THREE.Mesh(g, p.dark)));
-  // Exhaust: a white-hot core inside an orange flame, both flickering
-  const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: fx.softTex, color: new THREE.Color(3.2, 1.3, 0.45), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-  flame.position.z = -0.95;
+  // Exhaust: the plume (its own copy of the material, so each flickers on its own) and a white-hot glow at the throat
+  const flame = new THREE.Mesh(p.plume, p.plumeMat.clone());
   flame.visible = false;
   const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: fx.softTex, color: new THREE.Color(5, 4.2, 3.4), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   core.position.z = -0.78;
   core.visible = false;
-  group.add(flame, core);
-  return { group, flame, core };
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: fx.softTex, color: new THREE.Color(1.6, 0.7, 0.25), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  glow.position.z = -1.3;
+  glow.visible = false;
+  group.add(flame, core, glow);
+  return { group, flame, core, glow };
 }
 
 export class Missile {
@@ -78,6 +130,7 @@ export class Missile {
     this.mesh = model.group;
     this.flame = model.flame;
     this.core = model.core;
+    this.glow = model.glow;
     this.pos = this.mesh.position;
     this.pos.copy(pos);
     this.mesh.quaternion.setFromUnitVectors(Z, dir);
@@ -114,10 +167,12 @@ export class Missile {
 
   ignite() {
     this.phase = 'burn';
-    this.flame.visible = this.core.visible = true;
+    this.flame.visible = this.core.visible = this.glow.visible = true;
     const { fx } = this.game;
     const tail = this.tailPoint(new THREE.Vector3());
+    fx.puff(tail, { tex: fx.starTex, color: 0xffd8a0, hdr: 3, from: 1.5, to: 4, life: 0.12 });
     fx.puff(tail, { color: 0xffc080, hdr: 4, from: 0.6, to: 3.2, life: 0.22 });
+    fx.puff(tail, { tex: fx.ringTex, color: 0xffb070, hdr: 1.6, from: 0.5, to: 5, life: 0.35 });
     fx.sparks(tail, 14, 18, { color: 0xffb060, hdr: 3, dir: this.heading.clone().negate(), spread: 0.6, life: 0.5 });
     for (let i = 0; i < 4; i++) fx.smoke(tail, { vel: v1.copy(this.vel).multiplyScalar(0.6).add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(4)), from: 0.6, to: 3.2, life: 2.2 });
     sfx.missileIgnite(this.pos);
@@ -226,7 +281,7 @@ export class Missile {
       this.vel.addScaledVector(this.heading, p.thrust * dt);
       if (this.burnLeft <= 0) {
         this.phase = 'coast';
-        this.flame.visible = this.core.visible = false;
+        this.flame.visible = this.core.visible = this.glow.visible = false;
         fx.puff(this.tailPoint(v1), { color: 0xffa060, hdr: 2, from: 0.8, to: 2, life: 0.2 });
       }
     }
@@ -251,8 +306,15 @@ export class Missile {
     // Flame flicker and smoke
     if (this.burning) {
       const k = 0.85 + Math.random() * 0.3;
-      this.flame.scale.set(0.7 * k, 0.7 * k, 1);
-      this.core.scale.setScalar(0.32 * k);
+      // The first moment after ignition the plume grows out of the nozzle; the last half second it gutters
+      const grow = Math.min(1, (this.age - p.drop) * 6);
+      const gutter = Math.min(1, this.burnLeft * 2);
+      const u = this.flame.material.uniforms;
+      u.uFlicker.value = 0.85 + Math.random() * 0.3;
+      u.uPower.value = grow * gutter * (0.85 + Math.random() * 0.25);
+      this.flame.scale.set(k, k, grow * (0.8 + 0.25 * gutter));
+      this.core.scale.setScalar(0.38 * k * gutter);
+      this.glow.scale.setScalar(2.4 * k * gutter);
       this.smokeTimer -= dt;
       while (this.smokeTimer <= 0) {
         this.smokeTimer += 0.022;
@@ -312,5 +374,6 @@ export class Missile {
     this.game.scene.remove(this.mesh);
     this.flame.material.dispose();
     this.core.material.dispose();
+    this.glow.material.dispose();
   }
 }

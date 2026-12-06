@@ -4762,3 +4762,142 @@ body.clean-view #photo-hint {
 body.real-mode #controls-hud-guide .overlay-keys-list li.real-only { display: flex; }
 body.real-mode #controls-hud-guide .guide-tips li.real-only { display: block; }
 body.real-mode #controls-hud-guide li.career-only { display: none; }
+
+/* ----- Realistic mode: the sight scan (sightScan.js) ------------------------------------------------------------
+   Corner brackets on the body the nose points at, its name and distance beside the sight. Green while it is only
+   scanned, amber once it is the target. A fresh scan closes the brackets in and types the name out. */
+body.real-mode #hud-travel-prompt { display: none !important; }
+body:not(.real-mode) .target-keys-hint .real-only,
+body.real-mode .target-keys-hint .career-only { display: none; }
+
+.sight-scan {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --ss: var(--phosphor);
+  --ss-glow: rgba(92, 255, 122, 0.55);
+}
+
+.sight-scan.ss-target {
+  --ss: var(--amber);
+  --ss-glow: rgba(255, 176, 0, 0.55);
+}
+
+.ss-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+}
+
+.ss-box i {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--ss);
+  filter: drop-shadow(0 0 3px var(--ss-glow));
+  transition: border-color 0.2s;
+}
+
+.ss-box .tl { left: -2px; top: -2px; border-right: 0; border-bottom: 0; }
+.ss-box .tr { right: -2px; top: -2px; border-left: 0; border-bottom: 0; }
+.ss-box .bl { left: -2px; bottom: -2px; border-right: 0; border-top: 0; }
+.ss-box .br { right: -2px; bottom: -2px; border-left: 0; border-top: 0; }
+
+.sight-scan.ss-scan .ss-box i { animation: ssClose 0.32s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+.sight-scan.ss-scan .ss-box .tl { --dx: -14px; --dy: -14px; }
+.sight-scan.ss-scan .ss-box .tr { --dx: 14px; --dy: -14px; }
+.sight-scan.ss-scan .ss-box .bl { --dx: -14px; --dy: 14px; }
+.sight-scan.ss-scan .ss-box .br { --dx: 14px; --dy: 14px; }
+
+@keyframes ssClose {
+  0% { opacity: 0; transform: translate(var(--dx), var(--dy)); }
+  40% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+
+.sight-scan.ss-flash .ss-box i { animation: ssLock 0.15s steps(1) 4; }
+
+@keyframes ssLock {
+  50% { opacity: 0.2; }
+}
+
+.ss-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 3px 9px 5px;
+  font-family: var(--font-screen);
+  line-height: 1.05;
+  text-align: right;
+  white-space: nowrap;
+  background: rgba(3, 10, 6, 0.45);
+  border-right: 2px solid var(--ss);
+  text-shadow: 0 0 5px rgba(92, 255, 122, 0.35);
+  will-change: transform;
+}
+
+.ss-card.ss-right {
+  text-align: left;
+  border-right: 0;
+  border-left: 2px solid var(--ss);
+}
+
+.sight-scan.ss-scan .ss-card { animation: ssCard 0.22s steps(6) both; }
+
+@keyframes ssCard {
+  0% { clip-path: inset(0 100% 0 0); }
+  100% { clip-path: inset(0 0 0 0); }
+}
+
+.ss-name {
+  font-size: 1.35rem;
+  letter-spacing: 0.06em;
+  color: var(--ss);
+  text-shadow: 0 0 6px var(--ss-glow);
+}
+
+.ss-dist {
+  font-size: 1.05rem;
+  color: var(--amber);
+  text-shadow: 0 0 5px rgba(255, 176, 0, 0.45);
+}
+
+.ss-lock-bar {
+  height: 3px;
+  margin-top: 3px;
+  background: rgba(92, 255, 122, 0.12);
+  overflow: hidden;
+}
+
+.ss-lock-bar i {
+  display: block;
+  height: 100%;
+  background: var(--ss);
+  box-shadow: 0 0 6px var(--ss-glow);
+  transform-origin: left center;
+}
+
+/* ----- The jump (hyperJump.js): a faint blue shimmer creeping in from the edges while the ship runs in the jump.
+   Over the 3D view, under the instruments. */
+.hyper-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 75% 70% at 50% 42%, transparent 55%, rgba(70, 120, 255, 0.18) 78%, rgba(120, 90, 255, 0.42) 100%),
+    radial-gradient(circle at 50% 42%, rgba(190, 220, 255, 0.10) 0%, transparent 22%);
+}
+
+.hyper-veil.on {
+  animation: hyperShimmer 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes hyperShimmer {
+  from { filter: brightness(0.85); transform: scale(1.02); }
+  to { filter: brightness(1.15); transform: scale(1); }
+}
+
+body.clean-view .hyper-veil { display: none; }

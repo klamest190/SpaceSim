@@ -121,6 +121,17 @@ class SFX {
     this.tone(t, 'sine', 120, 26, 0.9 + scale * 0.3, 0.75 * level, { ...sensor, reverb: 0.5 });
     this.burst(t, 'brown', 'lowpass', 1400, 0.7, 0.9 + scale * 0.4, 0.95 * level, { ...sensor, freqTo: 180, reverb: 0.6 });
     this.burst(t, 'white', 'bandpass', 2400, 0.9, 0.22, 0.45 * level, { ...sensor, freqTo: 600, reverb: 0.4 });
+    // the fireball crackling as it burns out, and a long low tail under it
+    const bus = a.gain(1);
+    a.out(bus, { pan: place.pan, reverb: 0.5, sensor: true });
+    const cr = a.noiseSource('crackle', true);
+    const crf = a.filter('bandpass', 3000, 0.6);
+    const crg = a.gain();
+    a.envelope(crg.gain, t + 0.04, 0.05, 1.8 * level, 1 + scale * 0.6);
+    cr.connect(crf).connect(a.shaper(3)).connect(crg).connect(bus);
+    cr.start(t);
+    cr.stop(t + 1.8 + scale * 0.6);
+    a.voice(bus, t + 0.03, 'sine', 48, 22, 1.8 + scale * 0.5, 0.02, 0.5 * level, 1.8 + scale * 0.5);
     const d = this.listener ? pos.distanceTo(this.listener.position) : Infinity;
     const reach = SHOCK_REACH * (0.7 + scale * 0.3);
     if (d < reach) this.hullShock((1 - d / reach) * Math.min(1.2, 0.6 + scale * 0.3), place.pan, 0.06 + d / 260);
@@ -162,18 +173,43 @@ class SFX {
     this.burst(t + 0.06, 'white', 'highpass', 3500, 0.7, 0.18, 0.06 * place.level, { pan: place.pan });
   }
 
-  // Motor ignition: a crack, then a tearing roar that swells and fades as it pulls away
+  // Motor ignition: a crack and a whump, then the motor itself: a roar with the crackle of a solid rocket in it and
+  // a buzzing tear on top, falling in pitch and darkening as it pulls away
   missileIgnite(pos) {
     if (!this.ready) return;
     const place = this.place(pos);
     if (!place) return;
     const t = a.now;
     const l = place.level;
-    const o = { pan: place.pan, sensor: true };
-    this.burst(t, 'white', 'highpass', 1800, 0.7, 0.06, 0.4 * l, { ...o, reverb: 0.3 });
-    this.burst(t, 'pink', 'bandpass', 700, 0.8, 2.4, 0.5 * l, { ...o, freqTo: 2600, reverb: 0.45, attack: 0.05 });
-    this.burst(t, 'brown', 'lowpass', 500, 0.7, 1.8, 0.45 * l, { ...o, reverb: 0.3, attack: 0.03 });
-    this.tone(t, 'sawtooth', 90, 260, 1.6, 0.07 * l, { ...o, reverb: 0.3, attack: 0.05 });
+    const dur = 2.8;
+    const bus = a.gain(1);
+    a.out(bus, { pan: place.pan, reverb: 0.35, sensor: true });
+    // ignition
+    a.hiss(bus, t, 'white', 'highpass', 1800, 0.7, 0.001, 0.45 * l, 0.06);
+    a.voice(bus, t, 'sine', 120, 45, 0.25, 0.004, 0.4 * l, 0.3);
+    // roar, darkening as it goes
+    a.hiss(bus, t + 0.02, 'brown', 'lowpass', 900, 0.7, 0.06, 0.6 * l, dur, 220, dur);
+    // crackle: sparse clicks through a band, driven
+    const cr = a.noiseSource('crackle', true);
+    const crf = a.filter('bandpass', 2200, 0.7);
+    crf.frequency.setValueAtTime(2600, t);
+    crf.frequency.exponentialRampToValueAtTime(900, t + dur);
+    const crg = a.gain();
+    a.envelope(crg.gain, t + 0.03, 0.08, 1.6 * l, dur);
+    cr.connect(crf).connect(a.shaper(3)).connect(crg).connect(bus);
+    cr.start(t);
+    cr.stop(t + dur + 0.2);
+    // the tear: a band of noise chopped at the motor's buzz
+    const tear = a.gain(0);
+    const chop = a.osc('sawtooth', 34);
+    chop.frequency.setValueAtTime(38, t);
+    chop.frequency.exponentialRampToValueAtTime(24, t + dur);
+    const depth = a.gain(0.6);
+    chop.connect(depth).connect(tear.gain);
+    a.hiss(tear, t + 0.03, 'pink', 'bandpass', 1500, 1.4, 0.1, 0.5 * l, dur, 600, dur);
+    tear.connect(bus);
+    chop.start(t);
+    chop.stop(t + dur + 0.2);
   }
 
   // Searching for lock: a tick that speeds up. Locked: a steady double tone.
@@ -187,6 +223,25 @@ class SFX {
     const t = a.now;
     this.tone(t, 'square', 1850, 1850, 0.08, 0.075, { reverb: 0.03 });
     this.tone(t + 0.1, 'square', 1850, 1850, 0.08, 0.075, { reverb: 0.03 });
+  }
+
+  // The sight scan picking up a body: a soft sweep of the scanner and a quick run of data ticks
+  scanBlip() {
+    if (!this.ready) return;
+    const t = a.now;
+    if (t - (this.lastScan || 0) < 0.25) return;
+    this.lastScan = t;
+    this.burst(t, 'white', 'bandpass', 900, 4, 0.16, 0.025, { freqTo: 4200, reverb: 0.05, attack: 0.03 });
+    [0, 1, 2, 3].forEach((i) => this.tone(t + 0.05 + i * 0.032, 'square', 1500 + i * 260 + Math.random() * 120, 1500 + i * 260, 0.018, 0.016, { reverb: 0.03 }));
+  }
+
+  // The sight held on a body long enough: it is the target now
+  targetLock() {
+    if (!this.ready) return;
+    const t = a.now;
+    this.tone(t, 'sine', 1318, 1318, 0.07, 0.06, { reverb: 0.08 });
+    this.tone(t + 0.08, 'sine', 1975, 1975, 0.14, 0.06, { reverb: 0.12 });
+    this.tone(t + 0.08, 'triangle', 3950, 3950, 0.06, 0.012, { reverb: 0.1 });
   }
 
   lockLost() {
