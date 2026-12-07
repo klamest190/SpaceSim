@@ -62,3 +62,14 @@ Die Höhen beim Landen stammen von Laser-Höhenmessern:
 
 Alles Feinere (Hügel, Krater unter etwa 10 km, Dünen, Felsen) wird beim Landen berechnet und ist erfunden, aber an jeder
 Stelle bei jeder Landung gleich.
+
+## Nachbarsterne (Sprung zu den Sternen)
+
+- Entfernungen der hellen Sterne am Himmel (`src/starDistances.js`): Parallaxen aus dem Hipparcos-Katalog (ESA 1997),
+  neue Reduktion von F. van Leeuwen (2007), VizieR-Katalog I/311, nach Ort und Helligkeit dem Yale Bright Star
+  Catalogue zugeordnet. Sterne ohne brauchbare Parallaxe bleiben fest am Himmel.
+- Die 30 nahen Systeme (`src/nearStars.js`): Orte, Entfernungen und Helligkeiten nach Gaia DR3 und Hipparcos;
+  Spektraltypen, Temperaturen, Radien und Leuchtkräfte nach der Fachliteratur (gerundet). Die Bahnen der
+  Doppelsterne (Alpha Centauri, Sirius, Procyon, 61 Cygni, 70 Ophiuchi, Luyten 726-8) folgen veröffentlichten
+  Bahnelementen; einige davon sind nur ungefähr bekannt.
+- Planeten um andere Sterne gibt es noch nicht im Spiel.

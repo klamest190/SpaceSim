@@ -37,6 +37,7 @@ function targetKind(target, game) {
   if (target.kind === 'asteroid') return `ASTEROID · ${target.rockKind === 'ice' ? 'EIS' : target.rockKind === 'ore' ? 'ERZ' : 'GESTEIN'}`;
   if (target.kind === 'craft') return target.craft.def.short;
   if (target.name === 'Sun') return 'STERN';
+  if (target.kind === 'star') return target.spec ? `STERN · ${target.spec.split(' ')[0]}` : 'STERN';
   if (target.group && target.radius) return target.parent ? `MOND · ${displayName(target.parent.name).toUpperCase()}` : 'PLANET';
   if (target.kind === 'station') return target.def.faction === 'pirate' ? 'PIRATENBASIS' : target.def.blackMarket ? 'STATION · SCHWARZMARKT' : 'STATION';
   return '---';
@@ -108,12 +109,14 @@ function wireframeFor(target) {
     for (let i = 0; i < count; i += step) kept.push(...segments.subarray(i * 6, i * 6 + 6));
     segments = Float32Array.from(kept);
   }
-  target.__wire = { segments, planet, sun: target.name === 'Sun' };
+  target.__wire = { segments, planet, sun: target.name === 'Sun' || target.kind === 'star' };
   return target.__wire;
 }
 
 function formatDist(gameDistance) {
   const km = gameDistance * units.kmPerUnit;
+  // Between the stars: light years
+  if (km > 0.05 * 9.4607305e12) return `${(km / 9.4607305e12).toFixed(2).replace('.', ',')} Lj`;
   if (km > 149600000) return `${(km / 149597870.7).toFixed(2).replace('.', ',')} AE`;
   // The realistic mode close to a spacecraft: metres
   if (units.kmPerUnit < 1 && km < 10) return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1).replace('.', ',')} km`;

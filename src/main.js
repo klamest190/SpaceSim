@@ -397,7 +397,12 @@ class Game {
     controls.onPress('p', () => this.photo.toggle());
     // U: out of the seat and through the ship; E (or a click) uses what you look at
     controls.onPress('u', () => this.onFoot.toggle());
-    controls.onPress('stand', () => { if (this.flying() && !this.onFoot.active) this.onFoot.standUp(); });
+    // Landed, E in the seat goes straight out through the floor lock onto the ground
+    controls.onPress('stand', () => {
+      if (!this.flying() || this.onFoot.active) return;
+      if (this.real && this.real.lander.state === 'landed') this.onFoot.eva.lockOut();
+      else this.onFoot.standUp();
+    });
     controls.onPress('use', () => this.onFoot.use());
     controls.onPress('enter', () => { if (this.photo.active) this.photo.wantShot = true; });
     controls.onPress('m', () => this.toggleAudio());
@@ -611,7 +616,7 @@ class Game {
 
   targetHome() {
     if (!this.flying()) return;
-    if (this.real) return this.real.selectByName('Earth');
+    if (this.real) return this.real.targetHome();
     const earth = this.solarSystem.planets.find((p) => p.name === 'Earth');
     this.setTarget(earth);
     spaceAudio.playBeep();

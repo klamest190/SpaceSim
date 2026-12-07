@@ -3,6 +3,8 @@ import { planetPosition } from './ephemeris';
 import { displayName } from './names';
 import { controls } from './controls';
 import { spaceAudio } from './audio';
+import { ALL_SYSTEMS, SOL, LY_PC, starKind } from './nearStars';
+import { starColor } from './solarSystem';
 
 // The star map of the realistic mode (N): the solar system seen from above the ecliptic, every planet where it
 // stands today, on its true orbit. Click a body to mark it as the target, double click (or Enter) to fly there.
@@ -13,6 +15,10 @@ import { spaceAudio } from './audio';
 //
 // The mouse wheel zooms in on the body under the pointer, down to a planet and its moons (the Moon round the Earth):
 // the log scale is then drawn round that body instead of the Sun, so its moons stand where they really are.
+//
+// The page NACHBARSTERNE: the Sun's neighbours within 17 light years, seen at a slant from above the ecliptic with
+// a line from each star down to the plane through the system the ship is in; drag to turn it, wheel to zoom.
+// Click a star for its data sheet, double click (or Enter) to jump there.
 //
 // It stands in for the career's nav computer (game.ui.navMap): the game already routes N, Esc, Enter and the arrow
 // keys to whatever sits there, and keeps the pause menu shut while it is open.
@@ -26,6 +32,7 @@ const PLANET_ORBITS = { Mercury: 1, Venus: 1, Earth: 1, Mars: 1, Jupiter: 1, Sat
 const REDRAW = 1 / 15;        // seconds between redraws while open (positions move with the time lapse)
 const AU_KM = 149597870.7;
 const C_KM_S = 299792.458;
+const NEAR_SPAN_LY = 17.5;    // the neighbourhood map shows this far round the system the ship is in
 // Orbital periods in days, to draw each orbit once round
 const PERIOD = {
   Mercury: 87.969, Venus: 224.701, Earth: 365.256, Mars: 686.98,
@@ -42,9 +49,14 @@ const COLOR = {
 };
 
 function fmtKm(km) {
+  if (km > 0.05 * 9.4607305e12) return `${(km / 9.4607305e12).toLocaleString('de-DE', { maximumFractionDigits: 2 })} Lj`;
   if (km < 1e6) return `${Math.round(km).toLocaleString('de-DE')} km`;
   if (km < 0.1 * AU_KM) return `${(km / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 2 })} Mio. km`;
   return `${(km / AU_KM).toLocaleString('de-DE', { maximumFractionDigits: 2 })} AE`;
+}
+
+function fmtSolar(v) {
+  return v.toLocaleString('de-DE', { maximumSignificantDigits: v < 0.01 ? 2 : 3 });
 }
 
 function fmtLight(km) {
@@ -68,7 +80,10 @@ export class StarMap {
     this.zoom = 1;
     this.focus = null;              // the body the map is zoomed in on (null: the Sun)
     this.centre = new THREE.Vector3();   // where the map is centred now, relative to the Sun (eases to the focus)
-    this.tab = 'sys';                    // 'sys': the solar system; 'orbit': the orbit planner (Tab switches)
+    this.tab = 'sys';                    // 'sys': the solar system; 'orbit': the orbit planner; 'stars': the neighbours
+    this.nAz = 0.5;                      // the neighbourhood map's turn and tilt (radians) and zoom
+    this.nEl = 0.42;
+    this.nZoom = 1;
     this.build();
   }
 
@@ -80,7 +95,7 @@ export class StarMap {
         <div class="sm-head">
           <span class="sm-title">STERNENKARTE</span>
           <span class="sm-date"></span>
-          <span class="sm-tabs"><span class="sm-tab sm-on" data-tab="sys">SONNENSYSTEM</span><span class="sm-tab" data-tab="orbit">BAHN</span></span>
+          <span class="sm-tabs"><span class="sm-tab sm-on" data-tab="sys">SONNENSYSTEM</span><span class="sm-tab" data-tab="orbit">BAHN</span><span class="sm-tab" data-tab="stars">NACHBARSTERNE</span></span>
           <span class="sm-hint"></span>
         </div>
         <div class="sm-body">
@@ -111,11 +126,30 @@ export class StarMap {
       const t = e.target.closest('[data-tab]');
       if (t) this.setTab(t.dataset.tab);
     });
-    // Tab: between the solar system and the orbit planner
+    // Tab: on through the pages (away from the Sun only the neighbours)
     window.addEventListener('keydown', (e) => {
       if (!this.isOpen || e.code !== 'Tab') return;
       e.preventDefault();
-      this.setTab(this.tab === 'sys' ? 'orbit' : 'sys');
+      if (this.sim.away) return;
+      this.setTab({ sys: 'orbit', orbit: 'stars', stars: 'sys' }[this.tab]);
+    });
+    // The neighbourhood map turns when dragged
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (this.tab !== 'stars') return;
+      this.drag = { x: e.clientX, y: e.clientY, moved: 0 };
+    });
+    window.addEventListener('mouseup', () => {
+      if (this.drag) setTimeout(() => { this.drag = null; }, 0);
+    });
+    this.canvas.addEventListener('mousemove', (e) => {
+      if (this.tab !== 'stars' || !this.drag || !(e.buttons & 1)) return;
+      const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
+      this.drag.x = e.clientX;
+      this.drag.y = e.clientY;
+      this.drag.moved += Math.abs(dx) + Math.abs(dy);
+      this.nAz += dx * 0.008;
+      this.nEl = THREE.MathUtils.clamp(this.nEl + dy * 0.006, 0.05, 1.5);
+      this.draw();
     });
 
     const pick = (items, canvas, e) => {
@@ -143,6 +177,7 @@ export class StarMap {
       });
       canvas.addEventListener('mouseleave', () => { this.hover = null; this.draw(); });
       canvas.addEventListener('click', (e) => {
+        if (this.drag && this.drag.moved > 5) return;
         if (planning(canvas)) {
           const r = canvas.getBoundingClientRect();
           if (this.sim.planner.mapClick(e.clientX - r.left, e.clientY - r.top)) this.draw();
@@ -164,6 +199,11 @@ export class StarMap {
       const k = Math.exp(-Math.max(-300, Math.min(300, e.deltaY)) * 0.0025);
       if (this.tab === 'orbit') {
         this.sim.planner.mapWheel(k);
+        this.draw();
+        return;
+      }
+      if (this.tab === 'stars') {
+        this.nZoom = THREE.MathUtils.clamp(this.nZoom * k, 0.7, 12);
         this.draw();
         return;
       }
@@ -208,7 +248,9 @@ export class StarMap {
     if (this.isOpen || !this.canOpen()) return;
     this.isOpen = true;
     this.root.classList.remove('hidden');
-    this.setTab(this.tab, true);
+    // Away from the Sun there is no solar system to show: the neighbours
+    this.root.querySelectorAll('.sm-tab').forEach((t) => { t.style.display = this.sim.away && t.dataset.tab !== 'stars' ? 'none' : ''; });
+    this.setTab(this.sim.away ? 'stars' : this.tab, true);
     document.exitPointerLock();
     this.layout();
     spaceAudio.playBeep();
@@ -224,7 +266,7 @@ export class StarMap {
 
   // Arrow keys: through all bodies in order (the Sun, each planet followed by its moons)
   moveSelection(dir) {
-    const list = this.sim.orderedBodies();
+    const list = this.tab === 'stars' ? this.nearList().map((n) => n.p) : this.sim.orderedBodies();
     const i = list.indexOf(this.sim.target);
     this.choose(list[((i < 0 ? 0 : i + dir) + list.length) % list.length]);
   }
@@ -236,8 +278,10 @@ export class StarMap {
     this.sysSide.forEach((el) => el.classList.toggle('sm-off', orbit));
     this.plan.classList.toggle('hidden', !orbit);
     this.hint.textContent = orbit
-      ? 'Klick auf die Bahn: Manöver setzen · Mausrad: zoomen · Tab: Sternenkarte · N schließen'
-      : 'Klick: Ziel markieren · Doppelklick / Enter: hinfliegen · Mausrad: zoomen · ↑ ↓ blättern · Tab: Bahn · N schließen';
+      ? 'Klick auf die Bahn: Manöver setzen · Mausrad: zoomen · Tab: Nachbarsterne · N schließen'
+      : tab === 'stars'
+        ? `Klick: Stern markieren · Doppelklick / Enter: Sprung · Ziehen: drehen · Mausrad: zoomen · ↑ ↓ blättern${this.sim.away ? '' : ' · Tab: Sonnensystem'} · N schließen`
+        : 'Klick: Ziel markieren · Doppelklick / Enter: hinfliegen · Mausrad: zoomen · ↑ ↓ blättern · Tab: Bahn · N schließen';
     if (!quiet) spaceAudio.playBeep();
     this.draw();
   }
@@ -324,6 +368,11 @@ export class StarMap {
     const cx = w / 2, cy = h / 2;
     const R = Math.min(w, h) / 2 - 26;
     const date = new Date(Date.UTC(2000, 0, 1, 12) + sim.days * 86400000);
+    if (this.tab === 'stars') {
+      this.dateEl.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} · ${sim.system === SOL ? 'SONNENSYSTEM' : sim.system.name.toUpperCase()}`;
+      this.drawNear(ctx, w, h);
+      return;
+    }
     if (this.tab === 'orbit') {
       this.dateEl.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`;
       sim.planner.drawMap(ctx, w, h);
@@ -483,14 +532,158 @@ export class StarMap {
     this.drawSide();
   }
 
+  // ----- the neighbourhood -------------------------------------------------------------------
+
+  // Every system with what stands for it here: the star of the system the ship is in, else its target
+  nearList() {
+    const sim = this.sim;
+    const here = sim.system;
+    return ALL_SYSTEMS.map((sys) => ({
+      sys,
+      p: sys === here ? sim.sun : sim.stars.targetOf(sys),
+      ly: sys.pos.distanceTo(here.pos) / LY_PC,
+    })).sort((a, b) => a.ly - b.ly);
+  }
+
+  drawNear(ctx, w, h) {
+    const sim = this.sim;
+    const here = sim.system;
+    ctx.clearRect(0, 0, w, h);
+    const cx = w / 2, cy = h / 2 + 10;
+    const k = ((Math.min(w, h) / 2 - 30) / NEAR_SPAN_LY) * this.nZoom;
+    const ca = Math.cos(this.nAz), sa = Math.sin(this.nAz);
+    const se = Math.sin(this.nEl), ce = Math.cos(this.nEl);
+    // light years relative to the system here, ecliptic axes (+y north) -> screen; also the foot on the plane
+    const proj = (pc, out = {}) => {
+      const x = (pc.x - here.pos.x) / LY_PC, y = (pc.y - here.pos.y) / LY_PC, z = (pc.z - here.pos.z) / LY_PC;
+      const xr = x * ca - z * sa, zr = x * sa + z * ca;
+      out.x = cx + xr * k;
+      out.y = cy + (zr * se - y * ce) * k;
+      out.fy = cy + zr * se * k;
+      out.depth = zr * ce + y * se;
+      return out;
+    };
+    // Rings on the plane, every five light years
+    ctx.font = '13px "VT323", monospace';
+    ctx.textAlign = 'left';
+    for (let r = 5; r <= 20; r += 5) {
+      ctx.strokeStyle = 'rgba(92, 255, 122, 0.09)';
+      ctx.setLineDash([2, 5]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r * k, Math.max(0.5, r * k * se), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(92, 255, 122, 0.3)';
+      ctx.fillText(`${r} Lj`, cx + r * k + 4, cy + 4);
+    }
+    // Towards Earth's sky: where the ecliptic's spring point lies, as a short arrow on the plane
+    this.items = [];
+    this.here = sim.sun;
+    const list = this.nearList().map((n) => ({ ...n, s: proj(n.sys.pos) }));
+    list.sort((a, b) => b.s.depth - a.s.depth);
+    const c = new THREE.Color();
+    list.forEach(({ sys, p, s }) => {
+      if (s.x < -60 || s.x > w + 60 || s.y < -60 || s.y > h + 60) return;
+      // the drop line to the plane, and its foot
+      ctx.strokeStyle = s.y < s.fy ? 'rgba(92, 255, 122, 0.28)' : 'rgba(92, 255, 122, 0.16)';
+      ctx.setLineDash(s.y < s.fy ? [] : [2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x, s.fy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(92, 255, 122, 0.35)';
+      ctx.fillRect(s.x - 2, s.fy - 0.5, 4, 1);
+      // the star: its colour, its size by its light
+      const lum = sys.stars.reduce((a, st) => a + st.L, 0);
+      const r = THREE.MathUtils.clamp(2.6 + 1.1 * Math.log10(lum), 1.6, 6.5);
+      starColor(sys.stars[0].T, c);
+      const css = `rgb(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)})`;
+      const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, r * 3);
+      glow.addColorStop(0, `rgba(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)}, 0.45)`);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r * 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = css;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      this.items.push({ p, x: s.x, y: s.y, r, name: (sys === SOL ? 'Sonne' : sys.name) + (sys === here ? ' · du' : '') });
+      this.drawMark(ctx, p, s.x, s.y, r, '');
+    });
+    // Names on top, each where it does not cover another: the marked, the one under the mouse and here first
+    const placed = [];
+    const first = (it) => (it.p === sim.target ? 0 : it.p === this.hover ? 1 : it.p === sim.sun ? 2 : 3);
+    ctx.font = '16px "VT323", monospace';
+    this.items.slice().sort((a, b) => first(a) - first(b)).forEach((it) => {
+      const tw = ctx.measureText(it.name).width;
+      const spots = [[it.r + 5, -it.r - 2, 'left'], [it.r + 5, it.r + 12, 'left'], [-it.r - 5, -it.r - 2, 'right'], [-it.r - 5, it.r + 12, 'right']];
+      for (const [dx, dy, align] of spots) {
+        const x0 = align === 'left' ? it.x + dx : it.x + dx - tw;
+        const box = { x0: x0 - 2, x1: x0 + tw + 2, y0: it.y + dy - 13, y1: it.y + dy + 3 };
+        if (placed.some((b) => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) continue;
+        placed.push(box);
+        ctx.textAlign = align;
+        ctx.fillStyle = it.p === sim.target ? '#ffb000' : (it.p === this.hover ? '#b8ffc6' : 'rgba(92, 255, 122, 0.8)');
+        ctx.fillText(it.name, it.x + dx, it.y + dy);
+        return;
+      }
+    });
+    // The ship (on a jump, on its way between them)
+    const q = proj(sim.obsPc);
+    if (q.x > 0 && q.x < w && q.y > 0 && q.y < h && sim.obsPc.distanceTo(here.pos) / LY_PC > 0.02) {
+      ctx.strokeStyle = '#ffb000';
+      ctx.beginPath();
+      ctx.moveTo(q.x, q.y - 7);
+      ctx.lineTo(q.x + 5, q.y + 4);
+      ctx.lineTo(q.x - 5, q.y + 4);
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.font = '14px "VT323", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(92, 255, 122, 0.55)';
+    ctx.fillText('Ebene: Ekliptik durch das System hier · Linien zur Ebene · durchgezogen: darüber, gestrichelt: darunter', 10, h - 10);
+    this.drawNearSide(list);
+  }
+
+  // The marked star's data sheet; the systems as buttons, nearest first
+  drawNearSide(list) {
+    const sim = this.sim;
+    const t = sim.target;
+    const sys = t && (t.isStarTarget ? t.sys : t.isStar || t === sim.sun ? sim.system : null);
+    if (!sys) {
+      this.info.innerHTML = '<p class="sm-dim">Klicke einen Stern an: Daten, Entfernung, Sprung.</p>';
+    } else {
+      const ly = sys.pos.distanceTo(sim.obsPc) / LY_PC;
+      const fromSun = sys.pos.length() / LY_PC;
+      const rows = sys.stars.map((st) => `<p><b>${st.name}</b> · ${starKind(st)}<br><span class="sm-dim">${Math.round(st.T).toLocaleString('de-DE')} K · ${fmtSolar(st.R)} R☉ · ${fmtSolar(st.L)} L☉ · ${fmtSolar(st.M)} M☉</span></p>`).join('');
+      this.info.innerHTML = `
+        <p class="sm-name">${(sys === SOL ? 'Sonnensystem' : sys.name).toUpperCase()}</p>
+        ${rows}
+        <p>Entfernung <b>${ly < 0.01 ? 'hier' : `${ly.toLocaleString('de-DE', { maximumFractionDigits: 2 })} Lj`}</b>${sys !== SOL ? ` · von der Sonne ${fromSun.toLocaleString('de-DE', { maximumFractionDigits: 2 })} Lj` : ''}</p>
+        <p>Licht braucht <b>${ly < 0.01 ? '–' : `${ly.toLocaleString('de-DE', { maximumFractionDigits: 1 })} Jahre`}</b></p>`;
+    }
+    const chipHtml = list.slice().sort((a, b) => a.ly - b.ly)
+      .map(({ sys: s, p }) => `<span class="sm-chip${p === t ? ' sm-sel' : ''}${s === sim.system ? ' sm-host' : ''}" data-body="${p.name}">${s === SOL ? 'Sonne' : s.name}</span>`).join('');
+    if (chipHtml !== this.chipHtml) {
+      this.chips.innerHTML = chipHtml;
+      this.chipHtml = chipHtml;
+    }
+    this.moonCanvas.classList.add('hidden');
+    this.moonItems = [];
+  }
+
   // Name beside a body; brackets round the marked target, a ring round the one under the mouse
-  drawMark(ctx, p, x, y, r) {
+  drawMark(ctx, p, x, y, r, label = null) {
     const sim = this.sim;
     const marked = p === sim.target || (sim.target && sim.target.parent === p);
     ctx.font = '16px "VT323", monospace';
     ctx.textAlign = 'left';
     ctx.fillStyle = marked ? '#ffb000' : (p === this.hover ? '#b8ffc6' : 'rgba(92, 255, 122, 0.8)');
-    ctx.fillText(displayName(p.name) + (p === this.here ? ' · du' : ''), x + r + 5, y - r - 2);
+    if (label !== '') ctx.fillText((label || displayName(p.name)) + (p === this.here ? ' · du' : ''), x + r + 5, y - r - 2);
     if (p === this.hover) {
       ctx.strokeStyle = 'rgba(184, 255, 198, 0.8)';
       ctx.beginPath();

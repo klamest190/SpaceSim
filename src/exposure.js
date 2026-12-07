@@ -48,6 +48,11 @@ export class EyeAdaptation {
       if (d <= p.radius) continue;
       _to.divideScalar(d);
       const angle = Math.asin(Math.min(1, p.radius / d));
+      // A companion star shines like the Sun does
+      if (p.isStar) {
+        light += 3 * inView(_to, angle);
+        continue;
+      }
       if (angle < 0.004) continue;
       const share = Math.min(1, (angle / halfV) ** 2);
       _sun.copy(p.group.position).negate().normalize();

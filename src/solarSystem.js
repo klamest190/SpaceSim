@@ -451,7 +451,7 @@ void main() {
 
 // Colour of a star's light from its surface temperature (a blackbody fit), in linear RGB with the brightest channel
 // at 1. A little more colour than the naked eye sees, as on a photograph: red giants orange, hot stars blue.
-function starColor(kelvin, out) {
+export function starColor(kelvin, out) {
   const t = kelvin / 100;
   let r, g, b;
   if (t <= 66) {

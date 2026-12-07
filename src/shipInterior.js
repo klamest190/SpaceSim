@@ -63,6 +63,10 @@ const CREW = { x: 2.0, z0: -2.2, z1: 3.0 };
 const CARGO = { x: 3.0, z0: 3.0, z1: 8.6 };
 // The floor hatch in the cargo bay, in the free aisle between the crate rows: the way out for a spacewalk (eva.js)
 export const HATCH = { x: 0, z: 7.55 };
+// The floor lock on the bridge, behind the pilot seat on the left: once landed, a lift down through the belly onto
+// the ground (eva.js). Centre, half size of the square shaft, and the lift's lowest stop inside the ship (the top
+// of its plate): low enough for a head to clear the cover that shuts above it.
+export const LOCK = { x: -1.3, z: -2.95, h: 0.42, low: FLOOR_Y - 1.95 };
 const ENGINE = { x: 2.0, z0: 8.6, z1: 11.6 };
 const WALL = 0.12;
 const DOOR_W = 0.7;   // half width
@@ -658,6 +662,7 @@ export class ShipInterior {
 
     this.buildShell();
     this.buildBridge();
+    this.buildLock();
     this.buildCrewDeck();
     this.buildCargoBay();
     this.buildEngineRoom();
@@ -903,7 +908,8 @@ export class ShipInterior {
     ];
     rooms.forEach(([room, r]) => {
       // Floor (the crew deck has its glass panel), ceiling
-      const floorHoles = room === ROOMS.crew ? [{ a0: -0.6, a1: 0.6, b0: 0.65, b1: 2.15 }] : [];
+      const floorHoles = room === ROOMS.crew ? [{ a0: -0.6, a1: 0.6, b0: 0.65, b1: 2.15 }]
+        : room === ROOMS.bridge ? [{ a0: LOCK.x - LOCK.h, a1: LOCK.x + LOCK.h, b0: LOCK.z - LOCK.h, b1: LOCK.z + LOCK.h }] : [];
       this.slab('tread', room, DECK, 'y', FLOOR_Y - 0.1, FLOOR_Y, -r.x, r.x, r.z0, r.z1, floorHoles);
       // Over the bridge the roof ends at the top of the slanted canopy
       const cz0 = room === ROOMS.bridge ? -6.1 : r.z0;
@@ -1050,6 +1056,67 @@ export class ShipInterior {
     this.lampPanel(1.3, CEIL_Y - 0.06, -4.5, 0.9, 0.3, room);
     this.lampPanel(0, CEIL_Y - 0.06, -3.0, 1.2, 0.3, room);
     this.sign('BRÜCKE', 'SOL 4471 · DECK 1', [0, 1.6, BRIDGE.z1 - 0.105], Math.PI, room, 0.9);
+  }
+
+  // The floor lock behind the seat: a framed opening in the deck, the shaft below it, the lift plate that is the
+  // floor while it waits up here, a cover that slides shut over a head on its way down, a red / green lamp
+  buildLock() {
+    const room = ROOMS.bridge;
+    const { x, z, h, low } = LOCK;
+    const top = FLOOR_Y + 0.012;
+    const r = h + 0.12;
+    this.box('plain', room, 0x2e3032, x - r, x - h, FLOOR_Y, top, z - r, z + r);
+    this.box('plain', room, 0x2e3032, x + h, x + r, FLOOR_Y, top, z - r, z + r);
+    this.box('plain', room, 0x2e3032, x - h, x + h, FLOOR_Y, top, z - r, z - h);
+    this.box('plain', room, 0x2e3032, x - h, x + h, FLOOR_Y, top, z + h, z + r);
+    const m = h + 0.06;
+    [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([sx, sz]) => {
+      const a = sx ? [x + sx * m - 0.03, x + sx * m + 0.03, z - r + 0.02, z + r - 0.02] : [x - r + 0.02, x + r - 0.02, z + sz * m - 0.03, z + sz * m + 0.03];
+      this.box('plain', room, 0xc07a24, a[0], a[1], top, top + 0.006, a[2], a[3]);
+    });
+    this.box('plain', room, 0x50ff90, x + r + 0.04, x + r + 0.1, top, top + 0.03, z - 0.03, z + 0.03);
+    // The shaft, down to the outer opening under the belly, with guide rails for the lift in two corners
+    const y0 = low - 0.12, y1 = FLOOR_Y - 0.1, t = 0.05;
+    this.box('panel', room, 0x8a8e92, x - h - t, x - h, y0, y1, z - h - t, z + h + t);
+    this.box('panel', room, 0x8a8e92, x + h, x + h + t, y0, y1, z - h - t, z + h + t);
+    this.box('panel', room, 0x8a8e92, x - h, x + h, y0, y1, z - h - t, z - h);
+    this.box('panel', room, 0x8a8e92, x - h, x + h, y0, y1, z + h, z + h + t);
+    [[-1, -1], [1, 1]].forEach(([sx, sz]) => {
+      this.shape('plain', room, 0x45484c, new THREE.CylinderGeometry(0.02, 0.02, y1 - y0, 8), [x + sx * (h - 0.04), (y0 + y1) / 2, z + sz * (h - 0.04)]);
+    });
+    this.box('plain', room, 0xc07a24, x - h, x - h + 0.004, y0, y0 + 0.1, z - h, z + h);
+    this.box('plain', room, 0xc07a24, x + h - 0.004, x + h, y0, y0 + 0.1, z - h, z + h);
+    this.sign('SCHLEUSE', 'LIFT ZUM BODEN', [x, low + 1.02, z - h + 0.006], 0, room, 0.5);
+    this.sign('BODENSCHLEUSE', 'NUR GELANDET', [x, 1.1, BRIDGE.z1 - 0.105], Math.PI, room, 0.8);
+    // The lift plate, its hazard rim, the cover (it waits inside the deck plate beside the opening)
+    const plate = new THREE.Mesh(this.tag(new THREE.BoxGeometry(2 * h - 0.02, 0.1, 2 * h - 0.02), room, 0x8a8a84), this.materials.tread);
+    plate.position.set(x, FLOOR_Y - 0.05, z);
+    this.attachLit(plate);
+    const rimParts = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([sx, sz]) => {
+      const g = new THREE.BoxGeometry(sx ? 0.05 : 2 * h - 0.04, 0.006, sx ? 2 * h - 0.04 : 0.05);
+      g.translate(sx * (h - 0.05), 0.003, sz * (h - 0.05));
+      return g;
+    });
+    const rim = new THREE.Mesh(this.tag(mergeGeometries(rimParts), room, 0xc07a24), this.materials.plain);
+    rim.position.set(x, FLOOR_Y, z);
+    this.attachLit(rim);
+    const cover = new THREE.Mesh(this.tag(new THREE.BoxGeometry(2 * h + 0.04, 0.07, 2 * h + 0.04), room, 0x6a6e72), this.materials.plain);
+    cover.position.set(x + 2 * h + 0.12, FLOOR_Y - 0.05, z);
+    this.attachLit(cover);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.015), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 1, 0.3) }));
+    lamp.position.set(x + 0.3, low + 1.45, z - h + 0.01);
+    this.group.add(lamp);
+    this.lock = { plate, rim, cover, lamp };
+    this.interact('lock', x, z, 0.85, 'Bodenschleuse: aussteigen', 0);
+  }
+
+  // The lift plate's top at y (metres in the ship), the cover shut by this share, the lamp green or red
+  setLock(y, shut, green) {
+    const L = this.lock;
+    L.plate.position.y = y - 0.05;
+    L.rim.position.y = y;
+    L.cover.position.x = LOCK.x + (1 - shut) * (2 * LOCK.h + 0.12);
+    L.lamp.material.color.setRGB(green ? 0.2 : 1.1, green ? 1.0 : 0.12, green ? 0.3 : 0.08);
   }
 
   // The pilot's instrument dash in front of the seat, the consoles beside it and the panel overhead. The live

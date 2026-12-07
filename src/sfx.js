@@ -288,6 +288,23 @@ class SFX {
     this.tone(t, 'sine', 160, 90, 0.25, 0.05, { reverb: 0.2 });
   }
 
+  // The floor lock: the air pumped out (or let back in) with a long hiss, the seals thumping at the end
+  airlockVent(dur = 1.2) {
+    if (!this.ready) return;
+    const t = a.now;
+    this.burst(t, 'white', 'bandpass', 2400, 0.7, dur, 0.05, { reverb: 0.3, attack: 0.12, freqTo: 900 });
+    this.burst(t, 'pink', 'lowpass', 600, 0.7, dur, 0.04, { reverb: 0.3, attack: 0.2 });
+    this.tone(t + dur, 'sine', 110, 55, 0.22, 0.07, { reverb: 0.3 });
+  }
+
+  // The lock's lift: a low motor whine for as long as it runs
+  liftMotor(dur) {
+    if (!this.ready) return;
+    const t = a.now;
+    this.tone(t, 'sawtooth', 62, 66, dur, 0.012, { reverb: 0.2, attack: 0.25 });
+    this.tone(t, 'sine', 124, 132, dur, 0.02, { reverb: 0.2, attack: 0.25 });
+  }
+
   // On foot inside the ship: a boot on deck plating, a little different each step
   footstep(run = false, glass = false) {
     if (!this.ready) return;

@@ -110,6 +110,13 @@ export class TargetMiniature {
     if (focus.isCraft) {
       this.setBody(null);
       this.drawCraft(renderer, focus);
+    } else if (focus.isStarTarget) {
+      // Another system's star: a stand-in dressed as it, shown for the miniature only
+      const m = this.sim.stars.miniFor(focus);
+      this.setBody(m);
+      m.group.visible = true;
+      this.drawBody(renderer, m);
+      m.group.visible = false;
     } else {
       this.setBody(focus);
       this.drawBody(renderer, focus);

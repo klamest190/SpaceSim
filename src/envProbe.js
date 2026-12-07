@@ -144,7 +144,7 @@ export class EnvProbe {
   pickBodies(pos) {
     const list = [];
     this.solar.planets.forEach((p, i) => {
-      if (i === 0 || !p.radius) return;
+      if (i === 0 || !p.radius || p.isStar) return;
       const d = p.group.position.distanceTo(pos);
       const ang = Math.asin(Math.min(0.999, p.radius / Math.max(d, p.radius * 1.0005)));
       if (ang > MIN_ANGLE) list.push({ p, d, ang });

@@ -1176,7 +1176,7 @@ export class Lander {
     } else {
       this.dome.visible = false;
     }
-    const earth = sim.planets.find((p) => p.name === 'Earth');
+    const earth = (sim.solPlanets || sim.planets).find((p) => p.name === 'Earth');
     const toEarth = _w.copy(earth.group.position).sub(this.siteReal).normalize().applyQuaternion(_q);
     // Earthshine: the more of Earth's day side faces the Moon, the brighter the night
     const earthLit = 0.5 * (1 + sim.toSun.dot(_v.copy(this.siteReal).sub(earth.group.position).normalize()));

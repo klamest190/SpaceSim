@@ -3866,7 +3866,8 @@ body.eva .walk-hud, body.eva #rs-hud { display: none !important; }
   border-top: 3px solid rgba(255, 246, 225, 0.07); border-left: 1px solid rgba(255, 246, 225, 0.03);
   filter: blur(3px);
 }
-body.eva-fp .eva-visor { display: block; }
+body.eva-fp .eva-visor { display: block; animation: eva-visor-in 0.7s ease-out; }
+@keyframes eva-visor-in { from { opacity: 0; } }
 .rs-land { margin-top: 8px; padding: 4px 8px; font-size: 1.05rem; color: #ffb000; border-left: 3px solid #ffb000; background: rgba(40, 24, 0, 0.35); }
 .rs-panel .rs-land b { color: #0b1a10; background: #ffb000; padding: 0 5px; border-radius: 2px; font-weight: 700; text-shadow: none; }
 .eva-fade { display: none; position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 60; }
@@ -3887,6 +3888,10 @@ body.eva-fp .eva-visor { display: block; }
 .stand-prompt.danger { border-left-color: var(--alarm); }
 .stand-prompt.danger small { color: #ff8a70; opacity: 1; }
 .stand-prompt.hidden, body.on-foot .stand-prompt { display: none; }
+/* L to land (or lift off) right below it; amber, the key of the moment */
+.stand-prompt.land-prompt { top: calc(40% + 26px); color: #ffcf70; text-shadow: 0 0 6px rgba(255, 176, 0, 0.45); border-left-color: #ffb000; }
+.stand-prompt.land-prompt .key { background: #ffb000; box-shadow: 0 0 6px rgba(255, 176, 0, 0.55); }
+body.real-mode.photo-mode .land-prompt, body.eva .land-prompt { display: none; }
 
 /* ==========================================================================
    Story: logbook chronicle, skills, powers, crew; the ending

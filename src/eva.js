@@ -3,7 +3,7 @@ import { buildAstronaut } from './astronaut';
 import { controls } from './controls';
 import { sfx } from './sfx';
 import { pilotSettings } from './spaceship';
-import { INTERIOR_SCALE, FLOOR_Y, HATCH } from './shipInterior';
+import { INTERIOR_SCALE, FLOOR_Y, HATCH, LOCK, SEATED_EYE } from './shipInterior';
 
 // Out through the floor hatch of the cargo bay: a spacewalk with a jetpack while the ship holds its position.
 // The astronaut lives in the ship's own frame (metres, -Z forward), so wherever the ship sits in the true solar
@@ -26,6 +26,21 @@ const PUFFS = 90;
 const FEET = 1.23;                 // m from the middle of the body down to the soles
 const WALK = 1.4, LOPE = 3.0;      // m/s; running on the Moon is a bounding lope
 const HOP = 2.2;                   // m/s up: a hop of one and a half metres
+// The floor lock behind the pilot seat (landed only): out of the seat, down on the lift, onto the ground, without a cut
+const LIFT_SPEED = 1.1;            // m/s
+const EYE_UP = 1.68;               // m: the eyes over the deck when standing (as in onFoot.js)
+const BLEND = 0.45;                // s to ease the eyes from the walker's to the suit's, or back
+const LOCK_LOOK = 0.9;             // rad: how far the mouse may turn the head while the lock cycles
+const SHAFT_FOOT = LOCK.low - 0.12;    // the shaft's lower end, where the ship's outside begins
+
+function smooth(t) {
+  const k = Math.min(1, Math.max(0, t));
+  return k * k * (3 - 2 * k);
+}
+
+function wrap(a) {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
 
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
@@ -69,6 +84,50 @@ function buildOuterHatch() {
   return g;
 }
 
+// Outside, under the bridge: the floor lock's shaft below the belly (the hull hides the rest) with its cover far up
+// inside, and the lift plate on two cables. Built in metres around the lock's centre; y as in the ship.
+function buildLift() {
+  const g = new THREE.Group();
+  const hull = new THREE.MeshStandardMaterial({ color: 0x9a9ea2, roughness: 0.55, metalness: 0.3 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x26282a, roughness: 0.8, metalness: 0.2 });
+  const trim = new THREE.MeshStandardMaterial({ color: 0xc07a24, roughness: 0.6 });
+  const { h } = LOCK;
+  const y0 = SHAFT_FOOT, y1 = FLOOR_Y - 0.1, t = 0.06;
+  const box = (mat, w, hh, d, x, y, z, parent = g) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), mat);
+    m.position.set(x, y, z);
+    parent.add(m);
+    return m;
+  };
+  box(hull, t, y1 - y0, 2 * h + 2 * t, -h - t / 2, (y0 + y1) / 2, 0);
+  box(hull, t, y1 - y0, 2 * h + 2 * t, h + t / 2, (y0 + y1) / 2, 0);
+  box(hull, 2 * h, y1 - y0, t, 0, (y0 + y1) / 2, -h - t / 2);
+  box(hull, 2 * h, y1 - y0, t, 0, (y0 + y1) / 2, h + t / 2);
+  box(dark, 2 * h, 0.06, 2 * h, 0, y1 - 0.03, 0);
+  [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([sx, sz]) => {
+    box(trim, sx ? 0.03 : 2 * h + 2 * t + 0.02, 0.12, sx ? 2 * h + 2 * t + 0.02 : 0.03, sx * (h + t), y0 + 0.06, sz * (h + t));
+  });
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: 0x40ff80 }));
+  lamp.position.set(h + t + 0.06, y0 + 0.08, 0);
+  g.add(lamp);
+  const plate = new THREE.Group();
+  box(hull, 2 * h - 0.02, 0.1, 2 * h - 0.02, 0, -0.05, 0, plate);
+  [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([sx, sz]) => {
+    box(trim, sx ? 0.05 : 2 * h - 0.04, 0.008, sx ? 2 * h - 0.04 : 0.05, sx * (h - 0.05), 0.004, sz * (h - 0.05), plate);
+  });
+  g.add(plate);
+  const cables = [-1, 1].map((s) => {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), dark);
+    c.position.set(s * (h - 0.08), 0, s * (h - 0.08));
+    g.add(c);
+    return c;
+  });
+  g.userData = { plate, cables, lamp };
+  g.scale.setScalar(S);
+  g.visible = false;
+  return g;
+}
+
 export class Eva {
   constructor(game, onFoot) {
     this.game = game;
@@ -96,6 +155,11 @@ export class Eva {
     game.scene.add(this.model);
     this.hatchMesh = buildOuterHatch();
     game.scene.add(this.hatchMesh);
+    this.liftMesh = buildLift();
+    game.scene.add(this.liftMesh);
+    this.via = 'hatch';              // out through the cargo bay's floor hatch, or 'lock': the floor lock's lift
+    this.lk = null;                  // the floor lock's cycle while it runs
+    this.liftY = FLOOR_Y;            // the lift plate's top, metres in the ship
     this.ray = new THREE.Raycaster();
     this.ray.camera = game.camera;   // the ship's nav lights are sprites, which need it
 
@@ -211,6 +275,7 @@ export class Eva {
   enterSpace() {
     const g = this.game;
     this.step = 'space';
+    this.via = 'hatch';
     const ld = g.real && g.real.lander;
     this.surface = !!(ld && ld.state === 'landed');
     if (this.surface) {
@@ -283,6 +348,7 @@ export class Eva {
     if (!this.active) return;
     this.active = false;
     this.step = null;
+    this.resetLock();
     this.model.visible = false;
     this.hatchMesh.visible = false;
     this.puffPoints.visible = false;
@@ -291,11 +357,20 @@ export class Eva {
   }
 
   use() {
-    if (this.step === 'space' && this.nearHatch()) this.climbIn();
+    if (this.step !== 'space') return;
+    if (this.via === 'lock') {
+      if (this.nearLift()) this.lockIn();
+    } else if (this.nearHatch()) this.climbIn();
   }
 
   nearHatch() {
+    if (this.via === 'lock') return this.nearLift();
     return this.pos.distanceTo(this.outer) < REACH;
+  }
+
+  // Standing on (or right beside) the lift plate on the ground
+  nearLift() {
+    return this.surface && Math.hypot(this.pos.x - LOCK.x, this.pos.z - LOCK.z) < 1.1 && this.pos.y - FEET - this.liftY < 0.6;
   }
 
   // Every frame, out of the seat: the fade, and while outside everything else
@@ -311,6 +386,10 @@ export class Eva {
     const ship = g.ship;
     this.dt = dt;
     this.park();
+    if (this.step === 'lockOut' || this.step === 'lockIn') {
+      this.updateLock(dt);
+      return;
+    }
     if (this.step === 'out') {
       // Still inside while the lid opens: the walker's view, going dark
       this.onFoot.placeCamera();
@@ -414,7 +493,9 @@ export class Eva {
     this.pitch = THREE.MathUtils.clamp(this.pitch - look.y * sens * (pilotSettings.invertY ? -1 : 1), this.firstPerson ? -0.85 : -1.25, 1.0);
     look.x = look.y = 0;
     this.quat.setFromAxisAngle(Y, this.yaw);
-    const ground = (x, z) => ld.groundUnderShip(x, z) + FEET;
+    // the lift plate, where it waits on the ground, is a step to stand on
+    const onPlate = (x, z) => this.via === 'lock' && Math.abs(x - LOCK.x) < LOCK.h && Math.abs(z - LOCK.z) < LOCK.h;
+    const ground = (x, z) => (onPlate(x, z) ? Math.max(ld.groundUnderShip(x, z), this.liftY) : ld.groundUnderShip(x, z)) + FEET;
     const onGround = this.pos.y <= ground(this.pos.x, this.pos.z) + 0.03;
     const fwd = (w.fwd ? 1 : 0) - (w.back ? 1 : 0);
     const side = (w.right ? 1 : 0) - (w.left ? 1 : 0);
@@ -493,8 +574,9 @@ export class Eva {
     this.hatchMesh.position.copy(this.outer).multiplyScalar(S).applyQuaternion(ship.quaternion).add(ship.position);
     this.hatchMesh.quaternion.copy(ship.quaternion);
     this.hatchMesh.userData.lamp.visible = Math.floor(performance.now() / 600) % 2 === 0;
+    if (this.via === 'lock' || this.lk) this.placeLift();
 
-    const fp = this.firstPerson && this.step === 'space';
+    const fp = (this.firstPerson && this.step === 'space') || this.step === 'lockOut' || this.step === 'lockIn';
     this.model.visible = true;
     this.suit.setFirstPerson(fp);
     // the suit's limbs: walking, loping, hopping on the Moon, or hanging in weightlessness
@@ -549,6 +631,375 @@ export class Eva {
     ship.mesh.visible = true;
   }
 
+  // ----- the floor lock: from the seat (or the bridge) down onto the ground, and back, in one unbroken move -----
+
+  // E in the seat once landed, or E at the lock on the bridge
+  lockOut() {
+    const g = this.game;
+    const of = this.onFoot;
+    const ld = g.real && g.real.lander;
+    if (this.active) return;
+    if (!ld || ld.state !== 'landed') {
+      sfx.denied();
+      g.hud.toast('Die Bodenschleuse öffnet nur am Boden. Für einen Weltraumspaziergang: Bodenluke im Frachtraum.', 'info');
+      return;
+    }
+    const reason = this.blockedReason();
+    if (reason) {
+      sfx.denied();
+      g.hud.toast(reason, 'warn');
+      return;
+    }
+    const seated = !of.active;
+    if (seated) {
+      const first = of.firstTime;
+      of.firstTime = false;
+      of.standUp();
+      of.firstTime = first;
+      if (!of.active) return;
+    } else if (of.phase !== 'walking') return;
+    of.hintEl.classList.add('faded');
+    of.promptEl.classList.add('hidden');
+    this.park();
+    this.active = true;
+    this.step = 'lockOut';
+    of.phase = 'eva';
+    this.surface = true;
+    this.via = 'lock';
+    this.firstPerson = true;
+    this.groundY = ld.groundUnderShip(LOCK.x, LOCK.z);
+    this.outer.set(LOCK.x, SHAFT_FOOT, LOCK.z);
+    // From the seat: up, a step to the left behind it, onto the plate; from elsewhere on the bridge straight there
+    const start = seated ? SEATED_EYE.clone() : of.eye.clone();
+    const end = new THREE.Vector3(LOCK.x, FLOOR_Y + EYE_UP, LOCK.z);
+    const pts = seated ? [start, new THREE.Vector3(-0.62, FLOOR_Y + EYE_UP + 0.02, -3.35), end] : [start, start.clone().lerp(end, 0.5), end];
+    const walk = seated ? 1.7 : THREE.MathUtils.clamp(start.distanceTo(end) / 1.3, 0.5, 2.5);
+    const down1 = (FLOOR_Y - LOCK.low) / LIFT_SPEED;
+    const down2 = Math.max(0.5, (LOCK.low - (this.groundY + 0.1)) / LIFT_SPEED);
+    this.lk = {
+      dir: 'out', i: 0, t: 0, mode: 'ship', blendT: BLEND, blend: new THREE.Vector3(), last: new THREE.Vector3(),
+      curve: new THREE.CatmullRomCurve3(pts), yaw0: seated ? 0 : wrap(of.yaw), pitch0: seated ? 0 : of.pitch, seated,
+      lookYaw: 0, lookPitch: 0, eye: new THREE.Vector3().copy(start), shut: 0, green: true, steps: 0,
+      phases: [
+        { name: 'walk', d: walk }, { name: 'wait', d: 0.35 }, { name: 'down1', d: down1 }, { name: 'shut', d: 0.6 },
+        { name: 'vent', d: 1.4 }, { name: 'down2', d: down2 }, { name: 'off', d: 1.0 },
+      ],
+    };
+    this.liftY = FLOOR_Y;
+    this.lockCue('walk');
+  }
+
+  // F on the lift plate outside: up into the shaft, the air back in, up through the deck onto the bridge
+  lockIn() {
+    const ld = this.game.real.lander;
+    this.groundY = ld.groundUnderShip(LOCK.x, LOCK.z);
+    const up2 = Math.max(0.5, (LOCK.low - this.liftY) / LIFT_SPEED);
+    const up1 = (FLOOR_Y - LOCK.low) / LIFT_SPEED;
+    this.step = 'lockIn';
+    this.vel.set(0, 0, 0);
+    this.lk = {
+      dir: 'in', i: 0, t: 0, mode: 'suit', blendT: BLEND, blend: new THREE.Vector3(), last: new THREE.Vector3(),
+      from: this.pos.clone(), lookYaw: 0, lookPitch: 0, eye: new THREE.Vector3(), shut: 1, green: true,
+      phases: [
+        { name: 'step', d: 0.7 }, { name: 'up2', d: up2 }, { name: 'vent', d: 1.4 }, { name: 'open', d: 0.6 },
+        { name: 'up1', d: up1 }, { name: 'off', d: 0.15 },
+      ],
+    };
+    this.promptEl.classList.add('hidden');
+    this.markEl.style.display = 'none';
+    this.hintEl.classList.add('faded');
+    this.lockCue('step');
+  }
+
+  // What happens as each step of the cycle begins
+  lockCue(name) {
+    const g = this.game;
+    const L = this.lk;
+    const out = L.dir === 'out';
+    if (name === 'wait') {
+      L.baseYaw = 0;
+      L.basePitch = -0.3;
+      L.lookYaw = L.lookPitch = 0;
+      sfx.footstep(false, false);
+      this.infoEl.textContent = 'BODENSCHLEUSE · LIFT';
+    } else if (name === 'down1' || name === 'up2' || name === 'up1') {
+      sfx.liftMotor(L.phases[L.i].d);
+      if (name === 'up2') {
+        this.infoEl.textContent = 'LIFT AUFWÄRTS';
+        L.baseYaw = this.yaw;
+        L.basePitch = this.pitch;
+        L.lookYaw = L.lookPitch = 0;
+      }
+    } else if (name === 'down2') {
+      sfx.liftMotor(L.phases[L.i].d);
+      sfx.door();
+      this.infoEl.textContent = 'SCHLEUSE OFFEN · LIFT ABWÄRTS';
+      // The suit takes over the eyes: the visor, its HUD, the body below
+      this.setLockMode('suit');
+    } else if (name === 'shut' || name === 'open') {
+      sfx.door();
+    } else if (name === 'vent') {
+      sfx.airlockVent(1.25);
+      L.green = false;
+      if (out) {
+        document.body.classList.add('eva', 'eva-fp');
+        this.markEl.style.display = 'none';
+        this.promptEl.classList.add('hidden');
+        this.hintEl.classList.add('faded');
+        this.hud.querySelector('.walk-room').textContent = `EVA · ${g.real.lander.surfaceTitle}`;
+        this.infoEl.textContent = 'SCHLEUSE · DRUCK WIRD ABGELASSEN';
+      } else {
+        L.eye.set(LOCK.x, this.liftY + EYE_UP, LOCK.z);
+        this.setLockMode('ship');
+        document.body.classList.remove('eva', 'eva-fp');
+        this.infoEl.textContent = '';
+      }
+    }
+  }
+
+  setLockMode(mode) {
+    const L = this.lk;
+    if (L.mode === mode) return;
+    L.mode = mode;
+    L.blendT = 0;
+    L.switched = true;   // the offset is measured once the new camera is placed
+    if (mode === 'suit') {
+      this.yaw = this.onFoot.yaw;
+      this.pitch = this.onFoot.pitch;
+      this.model.visible = true;
+    } else {
+      this.onFoot.yaw = this.yaw;
+      this.onFoot.pitch = this.pitch;
+      this.model.visible = false;
+    }
+    L.baseYaw = this.yaw;
+    L.basePitch = this.pitch;
+    L.lookYaw = L.lookPitch = 0;
+  }
+
+  updateLock(dt) {
+    const g = this.game;
+    const of = this.onFoot;
+    const L = this.lk;
+    L.t += dt;
+    let ph = L.phases[L.i];
+    while (L.t >= ph.d) {
+      L.t -= ph.d;
+      if (ph.name === 'vent') L.green = true;
+      L.i++;
+      if (L.i >= L.phases.length) {
+        this.lockDone();
+        return;
+      }
+      ph = L.phases[L.i];
+      this.lockCue(ph.name);
+    }
+    const k = L.t / ph.d;
+    const s = smooth(k);
+    // The mouse turns the head a little while the lift runs (not while walking to the plate)
+    const look = controls.look;
+    const sens = LOOK_SENS * pilotSettings.sensitivity;
+    if (ph.name !== 'walk' && ph.name !== 'step') {
+      L.lookYaw = THREE.MathUtils.clamp(L.lookYaw - look.x * sens, -LOCK_LOOK, LOCK_LOOK);
+      L.lookPitch = THREE.MathUtils.clamp(L.lookPitch - look.y * sens * (pilotSettings.invertY ? -1 : 1), -0.9, 0.7);
+    }
+    look.x = look.y = 0;
+    const ld = g.real.lander;
+    switch (ph.name) {
+      case 'walk': {
+        L.curve.getPointAt(s, L.eye);
+        L.eye.y += Math.sin(Math.PI * s) * 0.05;
+        const turn = L.seated ? 0.55 : 0;
+        this.onFoot.yaw = L.yaw0 + (0 - L.yaw0) * s + turn * Math.sin(Math.PI * s);
+        this.onFoot.pitch = L.pitch0 + (-0.3 - L.pitch0) * s - 0.25 * Math.sin(Math.PI * s);
+        const step = Math.floor(k * (L.seated ? 3 : 2));
+        if (step > L.steps) { L.steps = step; sfx.footstep(false, false); }
+        break;
+      }
+      case 'wait':
+        L.eye.set(LOCK.x, FLOOR_Y + EYE_UP, LOCK.z);
+        break;
+      case 'down1':
+      case 'up1':
+        this.liftY = ph.name === 'down1' ? FLOOR_Y + (LOCK.low - FLOOR_Y) * s : LOCK.low + (FLOOR_Y - LOCK.low) * s;
+        L.eye.set(LOCK.x, this.liftY + EYE_UP, LOCK.z);
+        break;
+      case 'shut':
+        L.shut = s;
+        break;
+      case 'open':
+        L.shut = 1 - s;
+        break;
+      case 'down2':
+      case 'up2': {
+        const bottom = this.groundY + 0.1;
+        this.liftY = ph.name === 'down2' ? LOCK.low + (bottom - LOCK.low) * s : bottom + (LOCK.low - bottom) * s;
+        this.pos.set(LOCK.x, this.liftY + FEET, LOCK.z);
+        break;
+      }
+      case 'off': {
+        if (L.dir !== 'out') break;
+        // a stride off the plate, out from under the ship's belly
+        if (!L.offFrom) L.offFrom = this.pos.clone();
+        const fx = -Math.sin(L.baseYaw), fz = -Math.cos(L.baseYaw);
+        const d = 0.9 * s;
+        this.pos.x = L.offFrom.x + fx * d;
+        this.pos.z = L.offFrom.z + fz * d;
+        const plate = Math.abs(this.pos.x - LOCK.x) < LOCK.h && Math.abs(this.pos.z - LOCK.z) < LOCK.h;
+        this.pos.y = (plate ? Math.max(ld.groundUnderShip(this.pos.x, this.pos.z), this.liftY) : ld.groundUnderShip(this.pos.x, this.pos.z)) + FEET;
+        this.walkSpeed = 0.9 * Math.sin(Math.PI * k) * 1.6;
+        if (k > 0.3 && !L.stepped) { L.stepped = true; sfx.footstep(false, false); }
+        break;
+      }
+      case 'step': {
+        // onto the middle of the plate, wherever you stood beside it
+        this.pos.x = L.from.x + (LOCK.x - L.from.x) * s;
+        this.pos.z = L.from.z + (LOCK.z - L.from.z) * s;
+        this.pos.y = Math.max(ld.groundUnderShip(this.pos.x, this.pos.z), this.liftY) + FEET;
+        this.pitch += (-0.15 - this.pitch) * Math.min(1, dt * 3);
+        if (k > 0.5 && !L.stepped) { L.stepped = true; sfx.footstep(false, false); }
+        break;
+      }
+      default:
+        break;
+    }
+    // Where the head points: a base that the cycle moves, plus what the mouse adds
+    if (ph.name === 'down1') L.basePitch = -0.3 + 0.25 * s;
+    // riding down out of the belly the eyes go to the ground coming up, stepping off they come up to the horizon
+    if (ph.name === 'down2') L.basePitch = -0.05 - 0.5 * smooth(k * 2.5);
+    if (ph.name === 'off' && L.dir === 'out') L.basePitch = -0.55 + 0.45 * s;
+    if (ph.name !== 'walk' && ph.name !== 'step') {
+      if (L.mode === 'ship') {
+        of.yaw = L.baseYaw + L.lookYaw;
+        of.pitch = L.basePitch + L.lookPitch;
+      } else {
+        this.yaw = L.baseYaw + L.lookYaw;
+        this.pitch = THREE.MathUtils.clamp(L.basePitch + L.lookPitch, -0.85, 1.0);
+      }
+    }
+    this.placeLockCamera(dt);
+  }
+
+  // The eyes: the walker's in the ship, or the suit's; eased across the switch, the ship and its inside swapped
+  // where the shaft meets the outside
+  placeLockCamera(dt) {
+    const g = this.game;
+    const of = this.onFoot;
+    const ship = g.ship;
+    const cam = g.camera;
+    const L = this.lk;
+    const it = of.interior;
+    it.setLock(this.liftY, L.shut, L.green);
+    if (L.mode === 'ship') {
+      of.eye.copy(L.eye);
+      of.placeCamera();
+      this.model.visible = false;
+    } else {
+      this.vel.set(0, 0, this.walkSpeed || 0);
+      this.walkSpeed = 0;
+      this.air = false;
+      this.quat.setFromAxisAngle(Y, this.yaw);
+      this.placeCamera();
+    }
+    // The camera in the ship's metres
+    _inv.copy(ship.quaternion).invert();
+    _a.copy(cam.position).sub(ship.position).applyQuaternion(_inv).divideScalar(S);
+    if (L.switched) {
+      L.switched = false;
+      L.blend.copy(L.last).sub(_a);
+      if (L.blend.length() > 1.5) L.blend.set(0, 0, 0);
+    }
+    if (L.blendT < BLEND) {
+      L.blendT += dt;
+      const w = 1 - smooth(L.blendT / BLEND);
+      _a.addScaledVector(L.blend, w);
+      _w.copy(L.blend).multiplyScalar(w * S).applyQuaternion(ship.quaternion);
+      cam.position.add(_w);
+    }
+    L.last.copy(_a);
+    // inside: above the shaft's foot and within it (or anywhere up in the ship)
+    const inShaft = Math.abs(_a.x - LOCK.x) < LOCK.h + 0.05 && Math.abs(_a.z - LOCK.z) < LOCK.h + 0.05;
+    const inside = _a.y > SHAFT_FOOT && (inShaft || _a.y > FLOOR_Y - 0.1);
+    ship.mesh.visible = !inside;
+    it.group.visible = inside;
+    this.liftMesh.visible = !inside;
+    this.hatchMesh.visible = false;
+    if (inside) it.update(dt, ship, g.solarSystem, _a, of.interiorState(false));
+    this.placeLift();
+  }
+
+  // The outside lift: under the bridge, the plate where it is, the cables up to the shaft
+  placeLift() {
+    const ship = this.game.ship;
+    const lm = this.liftMesh;
+    lm.position.set(LOCK.x, 0, LOCK.z).multiplyScalar(S).applyQuaternion(ship.quaternion).add(ship.position);
+    lm.quaternion.copy(ship.quaternion);
+    const u = lm.userData;
+    u.plate.position.y = this.liftY;
+    const len = Math.max(0.01, SHAFT_FOOT - this.liftY);
+    u.cables.forEach((c) => {
+      c.scale.y = len;
+      c.position.y = this.liftY + len / 2;
+      c.visible = len > 0.05;
+    });
+    u.lamp.visible = Math.floor(performance.now() / 600) % 2 === 0;
+  }
+
+  lockDone() {
+    const g = this.game;
+    const of = this.onFoot;
+    const L = this.lk;
+    this.lk = null;
+    if (L.dir === 'out') {
+      // On the ground: the suit is yours
+      this.step = 'space';
+      this.via = 'lock';
+      this.liftY = this.groundY + 0.1;
+      of.interior.group.visible = false;
+      g.ship.mesh.visible = true;
+      this.liftMesh.visible = true;
+      this.model.visible = true;
+      this.puffPoints.material.color.setHex(g.real.lander.dustColor);
+      this.puffPoints.material.size = 0.008;
+      this.puffPoints.visible = true;
+      this.puffs.forEach((p) => { p.life = 0; });
+      this.home = false;
+      this.speedOver = 0;
+      this.markEl.style.display = '';
+      this.hintEl.classList.remove('faded');
+      this.hintTimer = 12;
+      this.hintEl.textContent = 'WASD gehen · Shift laufen · Leertaste hüpfen · V Ansicht · F auf dem Lift: einsteigen';
+      g.hud.toast(g.real.lander.standText, 'info');
+      return;
+    }
+    // Back on the bridge, standing on the plate
+    this.active = false;
+    this.step = null;
+    this.model.visible = false;
+    this.liftMesh.visible = false;
+    this.puffPoints.visible = false;
+    this.markEl.style.display = '';
+    document.body.classList.remove('eva', 'eva-fp');
+    of.interior.setLock(FLOOR_Y, 0, true);
+    this.liftY = FLOOR_Y;
+    of.interior.group.visible = true;
+    of.phase = 'walking';
+    of.pos.set(LOCK.x, FLOOR_Y, LOCK.z);
+    of.vel.set(0, 0, 0);
+    of.jumpY = of.vy = 0;
+    of.eye.set(LOCK.x, FLOOR_Y + EYE_UP, LOCK.z);
+    g.hud.toast('Zurück an Bord. Zum Abheben: an den Pilotensitz, dann L', 'info');
+  }
+
+  // Back to rest: the plate up in the deck, the cover open, nothing outside
+  resetLock() {
+    this.lk = null;
+    this.liftY = FLOOR_Y;
+    this.liftMesh.visible = false;
+    this.onFoot.interior.setLock(FLOOR_Y, 0, true);
+    this.markEl.style.display = '';
+  }
+
   updatePuffs(dt, acc) {
     const ship = this.game.ship;
     if (this.thrusting && this.step === 'space') {
@@ -597,7 +1048,9 @@ export class Eva {
       ? `${g.real.lander.label.toUpperCase()} · ${g.real.lander.placeName()}<br>SCHIFF ${fmtDist(Math.hypot(this.pos.x - this.outer.x, this.pos.z - this.outer.z))} · ${fmt(Math.hypot(this.vel.x, this.vel.z))} m/s`
       : `SCHIFF ${fmtDist(d)} · ${fmt(sp)} m/s${this.home ? ' · <b>RÜCKFLUG</b>' : ''}${far ? '<br><span class="warn">Weit draußen: H fliegt zurück</span>' : ''}`;
     // The hatch marker: where it is on screen, or at the edge towards it
-    _v.copy(this.hatchMesh.position).project(g.camera);
+    const lift = this.via === 'lock';
+    if (lift) _v.set(LOCK.x, this.liftY, LOCK.z).multiplyScalar(S).applyQuaternion(g.ship.quaternion).add(g.ship.position).project(g.camera);
+    else _v.copy(this.hatchMesh.position).project(g.camera);
     const behind = _v.z > 1;
     let x = _v.x, y = _v.y;
     if (behind) { x = -x; y = -y; }
@@ -610,9 +1063,11 @@ export class Eva {
     this.markEl.style.left = `${((x + 1) / 2) * 100}%`;
     this.markEl.style.top = `${((1 - y) / 2) * 100}%`;
     this.markEl.classList.toggle('edge', edge);
-    this.markEl.textContent = d < REACH ? 'LUKE' : `LUKE ${fmtDist(d)}`;
+    const dl = lift ? Math.hypot(this.pos.x - LOCK.x, this.pos.z - LOCK.z) : d;
+    const word = lift ? 'LIFT' : 'LUKE';
+    this.markEl.textContent = dl < REACH ? word : `${word} ${fmtDist(dl)}`;
     const near = this.nearHatch();
-    this.promptEl.textContent = '[F] Einsteigen';
+    this.promptEl.textContent = lift ? '[F] Lift: einsteigen' : '[F] Einsteigen';
     this.promptEl.classList.toggle('hidden', !near);
     if (this.hintTimer > 0) {
       this.hintTimer -= dt;

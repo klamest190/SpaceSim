@@ -311,8 +311,9 @@ export class PlanetBody {
     this.seed = seed;
     this.ground = undefined; // baked on the first flight over this body (see groundData)
     this.radius = data.radius;
-    this.isSun = data.name === 'Sun';
-    if (this.isSun) SUN_RADIUS = data.radius;
+    // The Sun, or another system's star dressed like it (realStars.js)
+    this.isSun = data.name === 'Sun' || !!data.isStar;
+    if (data.name === 'Sun') SUN_RADIUS = data.radius;
     this.group = new THREE.Group();
     this.tilt = new THREE.Group();
     this.tilt.rotation.z = THREE.MathUtils.degToRad(data.tilt || 0);
@@ -381,6 +382,7 @@ export class PlanetBody {
 
     if (this.isSun) {
       u.uSunHDR = { value: SUN_HDR_FAR };
+      u.uStarTint = { value: new THREE.Vector3(1.0, 0.95, 0.86) };
       this.mesh = new THREE.Mesh(
         new THREE.SphereGeometry(1, 128, 64),
         new THREE.ShaderMaterial({ uniforms: u, vertexShader: BODY_VERTEX, fragmentShader: SUN_FRAGMENT })

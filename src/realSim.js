@@ -24,6 +24,8 @@ import { RealCrafts, CRAFT_FRAME_KM } from './realCraft';
 import { OrbitPlanner } from './orbitPlanner';
 import { SightScan } from './sightScan';
 import { HyperJump } from './hyperJump';
+import { RealStars, STAR_FADE, discTint } from './realStars';
+import { SOL, ALL_SYSTEMS, companions, companionOffset, PC_KM, LY_KM } from './nearStars';
 
 // The realistic mode: the career's own ship (cockpit, instruments, lasers, missiles, walking through it, all of it)
 // in the real solar system, 1:1. No stations, no other ships, no pirates, no missions: the Sun, the eight planets and
@@ -38,6 +40,12 @@ import { HyperJump } from './hyperJump';
 // game draws the ship, the cockpit and its shots over it. The ship is lit by the true Sun and the nearest body.
 // Long distances: X flies the ship to the target. Targets come from the star map (N), Pos1, or the sight: what the
 // nose points at is scanned (sightScan.js) and becomes the target when the sight stays on it for a moment (or on R).
+//
+// The neighbour stars (nearStars.js) are targets too. One system is here at a time, its star at the origin: the
+// solar system, or a foreign one whose stars are drawn by stand-in bodies (realStars.js). A jump to another star
+// (startStarJump) is instant: the nose swings onto the star, the tunnel flares up for a moment and at its height the
+// ship stands in the new system; the solar system's bodies then stay where they truly are, light years off and
+// hidden, and the sky is drawn from where the eye now is.
 //
 // Started from the start screen with ?modus=real; the career's save is never read or written.
 
@@ -74,6 +82,11 @@ const GROUND_FRICTION = 2;               // resting on the ground, sliding comes
 // Bahn halten (B): the flight computer burns onto a circular orbit within a few seconds, at least this hard
 const HOLD_ACCEL = 0.001;                // units/s² (100 m/s²)
 const HOLD_TIME = 6;
+// A jump between the stars: seconds for it (by the light years), and its three parts: tearing out of the system in
+// log steps, the crossing at an even pace, slowing into the new system in log steps
+const STAR_HOP = 1.4;                    // s: the whole flare of the tunnel on a jump to another star
+const STAR_SWITCH = 0.45;                // share of it where the ship is suddenly there
+const STAR_ROT_DAYS = 25;                // a foreign star turns about as slowly as the Sun
 
 // Orientation and turning of the bodies (IAU): north pole on the sky (right ascension, declination, degrees),
 // prime meridian at J2000 (w0, degrees) and the sidereal day in hours (negative: turns backwards). H: absolute
@@ -197,6 +210,8 @@ const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _Y = new THREE.Vector3(0, 1, 0);
 const _up = new THREE.Vector3();
+const _c = new THREE.Color();
+const _c2 = new THREE.Color();
 
 // A rotation whose x axis is X and whose y axis is Y (both unit, at right angles)
 function basisQuat(X, Y, out = new THREE.Quaternion()) {
@@ -247,6 +262,7 @@ function fmtNum(n, digits = 0) {
 
 // A distance in km, readable at every scale
 function fmtDist(km) {
+  if (km > 0.05 * LY_KM) return `${fmtNum(km / LY_KM, 2)} Lj`;
   if (km < 10) return `${fmtNum(km * 1000)} m`;
   if (km < 1e6) return `${fmtNum(km)} km`;
   if (km < 0.05 * AU_KM) return `${fmtNum(km / 1e6, 2)} Mio. km`;
@@ -291,6 +307,15 @@ export class RealSim {
     this.camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.002, 2e10);
     this.buildSky();
     this.buildBodies();
+    // The system the ship is in (the solar system to begin with); the Sun's bodies kept apart for when it is not
+    this.system = SOL;
+    this.away = false;
+    this.solPlanets = this.planets;
+    this.solSun = this.sun;
+    this.solShift = new THREE.Vector3();
+    this.obsPc = new THREE.Vector3();
+    this.lum = 1;
+    this.starBodies = [this.stars.makeBody(901), this.stars.makeBody(902)];
     this.buildPoints();
     this.orbitView = new OrbitView(this, KM);
     // Orbit planning: manoeuvre nodes and the flight to the Moon (the star map's page BAHN)
@@ -301,6 +326,7 @@ export class RealSim {
     this.envProbe = new EnvProbe(this.renderer, this, this.sunPower);
     this.eyes = new EyeAdaptation(this);
     this.buildHud();
+    this.starBodies.forEach((p) => this.markerShow.set(p.proxy, false));
     this.scan = new SightScan(this, { fmtDist }, KM);
     this.hyper = new HyperJump(game);
     this.bindKeys();
@@ -314,6 +340,8 @@ export class RealSim {
     this.swarm = new RealSwarm(this, { km: KM });
     this.starMap = new StarMap(this, { km: KM, toReal: TO_REAL });
     this.lander = new Lander(this, { km: KM, l2r: L2R });
+    this.stars.placeTargets(this.system);
+    this.sunColor0 = game.solarSystem.sunLight.color.clone();
     game.ui.navMap = this.starMap;
     document.body.classList.add('real-mode');
   }
@@ -329,6 +357,11 @@ export class RealSim {
     this.skyTexture = skySphere.material.uniforms.uSky.value;
     this.skyGroup.add(skySphere);
     this.createStarfield();
+    // The catalogue's stars as seen from wherever the eye is (realStars.js) in place of the fixed ones
+    this.stars = new RealStars(this, { km: KM, l2r: L2R });
+    const fixed = this.skyGroup.children.find((o) => o.isPoints);
+    if (fixed) this.skyGroup.remove(fixed);
+    this.skyGroup.add(this.stars.points);
     this.createGalaxies();
     this.zodiacal = new THREE.Mesh(
       new THREE.SphereGeometry(100000, 48, 24),
@@ -460,7 +493,8 @@ export class RealSim {
     g.scene.environment = this.envProbe.texture;
     const ss = g.solarSystem;
     ss.sunDirFrom = (pos, out = new THREE.Vector3()) => out.copy(this.toSun);
-    ss.sunDistanceAU = () => this.shipPos.length() * KM / AU_KM;
+    // At another star: the distance from the Sun that gives the same light (and heat on the hull)
+    ss.sunDistanceAU = () => this.shipPos.length() * KM / AU_KM / Math.sqrt(this.lum);
 
     // A fresh ship, full racks; nothing of the career is loaded or saved
     const ship = g.ship;
@@ -487,6 +521,7 @@ export class RealSim {
     ui.passiveMarkers.forEach((pm) => pm.element.remove());
     ui.passiveMarkers = [];
     this.orderedBodies().forEach((p) => ui.createMarkerElement(p.proxy, 'planet'));
+    this.starBodies.forEach((p) => ui.createMarkerElement(p.proxy, 'planet'));
 
     // The pause menu: "Neues Spiel" starts the realistic mode afresh (ship at the start, the clock at now, nothing
     // landed); it asks once, since where you are is lost. No career difficulty picker from here.
@@ -595,6 +630,17 @@ export class RealSim {
     const wall = this.time;
     this.placeBodies(days);
     this.turnBodies(days, wall);
+    if (this.away) this.placeStars(days, wall);
+  }
+
+  // A foreign system: its primary at the origin, a companion where its orbit has it on the date, both turning
+  placeStars(days, wall) {
+    const sys = this.system;
+    this.planets.forEach((p, i) => {
+      if (i > 0) companionOffset(sys, p.star, days, p.group.position).multiplyScalar(AU_KM / KM);
+      p.body.uniforms.uTime.value = wall;
+      p.body.mesh.rotation.y = ((days / STAR_ROT_DAYS) % 1) * Math.PI * 2;
+    });
   }
 
   // How fast body a moves relative to body b right now (units per second), from where both stand a little before
@@ -611,8 +657,10 @@ export class RealSim {
 
   // Where every body stands on a date
   placeBodies(days) {
-    this.planets.forEach((p) => {
-      if (p === this.sun || p.parent) return;
+    const sun = this.solSun || this.sun;
+    const sol = this.solPlanets || this.planets;
+    sol.forEach((p) => {
+      if (p === sun || p.parent) return;
       planetPosition(p.name, days, p.group.position).multiplyScalar(TO_REAL);
     });
     // Earth and Moon: the ephemeris gives their common centre of mass; Earth sits 4.700 km off it, opposite the Moon
@@ -623,7 +671,7 @@ export class RealSim {
     const node = new THREE.Vector3(0, 1, 0).cross(pole).normalize();
     basisQuat(node, pole, this.moon.plane);
 
-    this.planets.forEach((m) => {
+    sol.forEach((m) => {
       if (!m.parent || m === this.moon) return;
       const o = m.orbit;
       let angle;
@@ -643,11 +691,14 @@ export class RealSim {
     _v.copy(this.charon.group.position).sub(this.pluto.group.position).multiplyScalar(PLUTO_CHARON_MASS / (1 + PLUTO_CHARON_MASS));
     this.pluto.group.position.sub(_v);
     this.charon.group.position.sub(_v);
+    // In another system the solar system stays where it truly is, light years off
+    if (this.solShift && this.away) sol.forEach((p) => { if (p !== sun) p.group.position.add(this.solShift); });
+    sun.group.position.copy(this.away ? this.solShift : _v.set(0, 0, 0));
   }
 
   // Turning: planets by their sidereal day from the prime meridian, moons keep one face to their planet
   turnBodies(days, wall) {
-    this.planets.forEach((p) => {
+    (this.solPlanets || this.planets).forEach((p) => {
       const body = p.body;
       body.uniforms.uTime.value = wall;
       if (p.parent) {
@@ -681,6 +732,90 @@ export class RealSim {
     this.planets.forEach((p) => {
       p.proxy.group.position.copy(p.group.position).sub(this.shipPos).divideScalar(L2R).add(local);
     });
+    this.stars.targets.forEach((t) => {
+      if (t.away) t.proxy.group.position.copy(t.group.position).sub(this.shipPos).divideScalar(L2R).add(local);
+    });
+  }
+
+  // ----- the systems -----------------------------------------------------------------------------
+
+  // Into another system: its star becomes the origin. The ship keeps its true place (shifted with the origin);
+  // the solar system's bodies or the foreign stars' stand-ins come and go.
+  switchSystem(sys) {
+    const old = this.system;
+    if (sys === old) return;
+    const shift = _v.copy(sys.pos).sub(old.pos).multiplyScalar(PC_KM / KM);
+    this.shipPos.sub(shift);
+    this.system = sys;
+    this.away = sys !== SOL;
+    const [A, B] = this.starBodies;
+    if (this.away) {
+      this.solShift.copy(SOL.pos).sub(sys.pos).multiplyScalar(PC_KM / KM);
+      this.stars.dress(A, sys, sys.stars[0]);
+      const list = [A];
+      const comp = companions(sys)[0];
+      if (comp) {
+        this.stars.dress(B, sys, comp);
+        list.push(B);
+      }
+      this.planets = list;
+      this.sun = A;
+      this.lum = sys.stars[0].L;
+    } else {
+      this.solShift.set(0, 0, 0);
+      this.planets = this.solPlanets;
+      this.sun = this.solSun;
+      this.lum = 1;
+    }
+    const here = new Set(this.planets);
+    this.solPlanets.forEach((p) => {
+      p.group.visible = !this.away;
+      if (this.away) this.markerShow.set(p.proxy, false);
+    });
+    this.crafts.list.forEach((c) => { if (this.away) this.markerShow.set(c.proxy, false); });
+    this.starBodies.forEach((p) => {
+      p.group.visible = here.has(p);
+      if (!here.has(p)) this.markerShow.set(p.proxy, false);
+      const pm = this.game.ui.passiveMarkers.find((m) => m.object === p.proxy);
+      if (pm) pm.element.querySelector('.marker-label').innerText = displayName(p.name).toUpperCase();
+    });
+    this.zodiacal.visible = !this.away;
+    this.stars.placeTargets(sys);
+    // The way home under the target display: Earth, or from another star the Sun
+    const home = document.getElementById('btn-home-target');
+    if (home) {
+      home.title = this.away ? 'Sonne als Ziel [Pos1]' : 'Erde als Ziel [Pos1]';
+      const word = home.querySelector('.vdu-long');
+      if (word) word.textContent = this.away ? 'SONNE ' : 'ERDE ';
+    }
+    this.frame = this.sun;
+    this.offset.copy(this.shipPos);
+    this.vel.set(0, 0, 0);
+    this.holdBurn = null;
+    this.updateBodies();
+    if (this.starMap.isOpen) this.starMap.draw();
+  }
+
+  // Flown there by hand (the cruise drive covers light years too): once the eye is nearer another star than this
+  // one, that system takes over
+  checkSystem() {
+    const here = this.obsPc.distanceTo(this.system.pos);
+    if (here < 0.05) return;
+    let best = this.system;
+    let bestD = here * 0.8;
+    ALL_SYSTEMS.forEach((sys) => {
+      const d = this.obsPc.distanceTo(sys.pos);
+      if (d < bestD) { best = sys; bestD = d; }
+    });
+    if (best === this.system) return;
+    this.switchSystem(best);
+    this.game.hud.toast(best === SOL ? 'Zurück im Sonnensystem' : `Im System ${best.name}`, 'info');
+  }
+
+  // Pos1: Earth, or from another system the Sun (the way home)
+  targetHome() {
+    if (this.away) this.selectTarget(this.stars.targetOf(SOL));
+    else this.selectByName('Earth');
   }
 
   setFrame(body) {
@@ -921,6 +1056,10 @@ export class RealSim {
       return;
     }
     this.selectTarget(t, false);
+    if (t.isStarTarget) {
+      this.startStarJump(t);
+      return;
+    }
     const from = this.shipPos.clone().sub(t.group.position);
     const dist = from.length();
     // A spacecraft: stop a few lengths off it, in front of its docking port if it has one
@@ -983,6 +1122,96 @@ export class RealSim {
     ship.throttle = 0;
     ship.realCruise = true;
     g.hud.toast(`Sprung zu ${displayName(t.name)} · [X] abbrechen`, 'info');
+  }
+
+  // To another star: the nose swings onto it, then the jump (flyStarJump), at once: light years are too far to fly.
+  // It ends on the side we came from, as far out as the star's light is about as strong as the Sun's on Earth (a red
+  // dwarf close in, Sirius far out).
+  startStarJump(t) {
+    const g = this.game;
+    const ship = g.ship;
+    const from = this.shipPos.clone().sub(t.group.position);
+    const dist = from.length();
+    const st = t.star;
+    const endDist = Math.max(t.radius * 15, 0.75 * Math.sqrt(st.L) * AU_KM / KM);
+    if (ship.position.length() > RECENTER) {
+      const shift = ship.position.clone();
+      ship.position.sub(shift);
+      ship.mesh.position.copy(ship.position);
+      g.camera.position.sub(shift);
+      this.lastLocal.copy(ship.position);
+    }
+    const turn = this.shipForward().angleTo(_v.copy(from).negate());
+    const ly = dist * KM / LY_KM;
+    this.goto = {
+      star: true,
+      target: t,
+      phase: 'align',
+      time: 0,
+      align: THREE.MathUtils.clamp(0.35 + (turn / Math.PI) * 1.2, 0.4, 1.6),
+      travel: STAR_HOP,
+      reach: 1,
+      turnK: 0,
+      level: 0,
+      fromDir: from.clone().normalize(),
+      r0: dist,
+      endDist,
+      fromQuat: ship.quaternion.clone(),
+      exited: false,
+      switched: false,
+    };
+    this.setFrame(t);
+    this.vel.set(0, 0, 0);
+    this.holdBurn = null;
+    ship.velocity.set(0, 0, 0);
+    ship.throttle = 0;
+    ship.realCruise = true;
+    g.hud.toast(`Sprung zu ${displayName(t.name)} · ${fmtNum(ly, 2)} Lichtjahre · [X] abbrechen`, 'info');
+  }
+
+  // One step of the jump between the stars (see startStarJump)
+  flyStarJump(dt) {
+    const g = this.goto;
+    g.time += dt;
+    if (g.phase === 'align') {
+      g.turnK = THREE.MathUtils.smootherstep(g.time / g.align, 0, 1);
+      if (g.time >= g.align) {
+        g.phase = 'jump';
+        g.time = 0;
+        spaceAudio.hyperEnter();
+      }
+      return;
+    }
+    g.turnK = 1;
+    // The tunnel flares up (the effect eases in behind the level), and at its height the ship is simply there
+    const tau = Math.min(1, g.time / g.travel);
+    if (!g.switched && tau >= STAR_SWITCH) {
+      this.offset.copy(g.fromDir).multiplyScalar(g.endDist);
+      this.arriveInSystem(g);
+    }
+    g.level = tau < STAR_SWITCH + 0.1 ? 1 : 0;
+    spaceAudio.setHyper(g.level, true);
+    const ship = this.game.ship;
+    ship.shake = Math.max(ship.shake, 0.05 + 0.12 * g.level);
+    if (!g.exited && tau > STAR_SWITCH + 0.1) this.exitJump();
+    if (tau >= 1) {
+      if (!g.switched) this.arriveInSystem(g);
+      this.endGoto(`${displayName(this.sun.name)} erreicht · ${this.system === SOL ? 'Sonnensystem' : this.system.name}`);
+    }
+  }
+
+  // Halfway through the jump: the target's system becomes the one the ship is in, its star the origin
+  arriveInSystem(g) {
+    const t = g.target;
+    g.switched = true;
+    const offset = this.offset.clone();
+    this.switchSystem(t.sys);
+    // The flight goes on towards the new system's star, now at the origin
+    g.target = this.sun;
+    this.frame = this.sun;
+    this.offset.copy(offset);
+    this.shipPos.copy(offset);
+    this.selectTarget(this.sun, false);
   }
 
   endGoto(message) {
@@ -1131,7 +1360,8 @@ export class RealSim {
 
   // A body or spacecraft by name
   findBody(name) {
-    return this.planets.find((p) => p.name === name) || this.crafts.list.find((c) => c.name === name);
+    return this.planets.find((p) => p.name === name) || this.crafts.list.find((c) => c.name === name)
+      || this.stars.targets.find((t) => t.away && t.name === name);
   }
 
   shipForward(out = new THREE.Vector3()) {
@@ -1162,8 +1392,17 @@ export class RealSim {
         onDisc = p;
       }
     });
+    // The neighbour stars are points far behind everything
+    this.stars.remoteTargets().forEach((t) => {
+      const to = _w.copy(t.group.position).sub(this.shipPos);
+      const dot = to.dot(fwd) / to.length();
+      if (dot > bestDot && !onDisc) {
+        bestDot = dot;
+        best = t;
+      }
+    });
     // Spacecraft are points: the one nearest the line, unless a body's disc in front of it covers the crosshair
-    this.crafts.targetable().forEach((c) => {
+    (this.away ? [] : this.crafts.targetable()).forEach((c) => {
       const to = _w.copy(c.group.position).sub(this.shipPos);
       const dist = to.length();
       const dot = to.dot(fwd) / dist;
@@ -1228,7 +1467,10 @@ export class RealSim {
     this.maps.update(this.days);
 
     if (this.goto) {
-      if (delta > 0) this.flyGoto(delta);
+      if (delta > 0) {
+        if (this.goto.star) this.flyStarJump(delta);
+        else this.flyGoto(delta);
+      }
     } else if (this.lander.active) {
       // Landing, landed or lifting off: pinned over a spot of the turning body
       this.lander.pin(delta);
@@ -1269,6 +1511,10 @@ export class RealSim {
 
     this.hyper.update(frameTime, this.goto ? this.goto.level : 0);
     this.syncCamera();
+    // The eye among the stars: the sky is drawn from here
+    this.obsPc.copy(this.camera.position).multiplyScalar(KM / PC_KM).add(this.system.pos);
+    this.stars.setObserver(this.obsPc);
+    if (!this.goto && !this.lander.active) this.checkSystem();
     this.lander.place();
     this.updateProxies();
     this.crafts.place();
@@ -1314,13 +1560,19 @@ export class RealSim {
     ss.sunVisibility = vis;
     ss.sunLight.position.copy(local).addScaledVector(this.toSun, 1000);
     ss.sunLight.target.position.copy(local);
-    const light = sunlightAt(this.shipPos.length() * KM / AU_KM);
+    // A foreign star: as far from it as gives the same light (its luminosity), in its colour
+    const light = sunlightAt(this.shipPos.length() * KM / AU_KM / Math.sqrt(this.lum));
     ss.sunLight.intensity = this.sunPower * vis * light;
+    ss.sunLight.color.copy(this.sunColor0);
+    if (this.away) {
+      const t = this.sun.body.uniforms.uStarTint.value;
+      ss.sunLight.color.multiply(_c.setRGB(t.x, t.y / 0.95, t.z / 0.86).lerp(_c2.setRGB(1, 1, 1), 0.35));
+    }
 
     let best = null;
     let strength = 0;
     this.planets.forEach((p) => {
-      if (p === this.sun) return;
+      if (p === this.sun || p.isStar) return;
       const d = p.group.position.distanceTo(this.shipPos);
       const k = Math.min(1, (p.radius / Math.max(d, p.radius)) ** 2);
       if (k > strength) { best = p; strength = k; }
@@ -1352,12 +1604,12 @@ export class RealSim {
 
     // Sunlight by the distance from the Sun (the atmospheres' too)
     this.planets.forEach((p) => {
-      if (p === this.sun) return;
+      if (p === this.sun || p.isStar) return;
       const k = sunlightAt(p.group.position.length() * KM / AU_KM);
       p.body.uniforms.uLight.value = p.baseLight * k;
       p.body.uniforms.uSunE.value = p.baseSunE * k;
     });
-    this.comets.update(this.days, this.time, this.camera, this.renderer);
+    if (!this.away) this.comets.update(this.days, this.time, this.camera, this.renderer);
 
     // Eclipse casters and planetshine, as in the career
     this.planets.forEach((p) => {
@@ -1370,9 +1622,9 @@ export class RealSim {
         else slots[i].set(0, 0, 0, 0);
       }
     });
-    if (this.maps.earthDetail) this.maps.earthDetail.update(this.camera, KM, frameTime);
+    if (this.maps.earthDetail && !this.away) this.maps.earthDetail.update(this.camera, KM, frameTime);
     this.planets.forEach((p) => p.body.updateView(this.camera));
-    this.plumes.forEach(({ moon, plumes }) => plumes.update(this.camera, this.time, this.renderer, this.sunVisibilityAt(moon.group.position, moon)));
+    if (!this.away) this.plumes.forEach(({ moon, plumes }) => plumes.update(this.camera, this.time, this.renderer, this.sunVisibilityAt(moon.group.position, moon)));
 
     this.updatePoints();
     this.envProbe.update(frameTime, this.shipPos);
@@ -1415,10 +1667,20 @@ export class RealSim {
       let lum;
       let sz;
       if (p === this.sun) {
-        // From the outer planets the Sun is a dazzling star, but kept to a modest point
-        lum = 1.15;
+        // From the outer planets the Sun is a dazzling star, but kept to a modest point; thousands of AU out it
+        // hands over to its point in the sky (realStars.js)
+        lum = 1.15 * (1 - THREE.MathUtils.smoothstep(d * KM / PC_KM, STAR_FADE[0], STAR_FADE[1]));
         sz = 6;
-        c.setRGB(1, 0.96, 0.9);
+        const t = p.body.uniforms.uStarTint.value;
+        c.setRGB(t.x, t.y * 0.96 / 0.95, t.z * 0.9 / 0.86);
+      } else if (p.isStar) {
+        // A companion star: as bright as it is from here
+        const mag = p.star.absV + 5 * Math.log10(Math.max(d * KM / PC_KM, 1e-12) / 10);
+        // a star tens of AU off outshines everything but the system's own: a dazzling point, bigger the brighter
+        lum = Math.min(3, 0.9 * Math.sqrt(Math.pow(10, -0.4 * (mag - 1)))) * Math.max(gain, 1);
+        sz = THREE.MathUtils.clamp(2 + (-mag - 2) * 0.45, 2, 11);
+        const t = p.body.uniforms.uStarTint.value;
+        c.setRGB(t.x, t.y, t.z);
       } else {
         const r = p.group.position.length() * KM / AU_KM;
         const delta = d * KM / AU_KM;
@@ -1438,6 +1700,11 @@ export class RealSim {
       col.set([c.r * lum, c.g * lum, c.b * lum], i * 3);
       size[i] = sz;
     });
+    // Slots of bodies not in this system: dark
+    for (let i = this.planets.length; i < size.length; i++) {
+      col.set([0, 0, 0], i * 3);
+      size[i] = 0;
+    }
     geo.attributes.position.needsUpdate = true;
     geo.attributes.aColor.needsUpdate = true;
     geo.attributes.aSize.needsUpdate = true;
@@ -1508,6 +1775,7 @@ export class RealSim {
 
   // Sun, then each planet followed by its moons
   orderedBodies() {
+    if (this.away) return this.planets.slice();
     const out = [];
     const rank = (p) => BODY_ORDER.indexOf(p.name);
     this.planets.filter((p) => !p.parent).sort((a, b) => rank(a) - rank(b)).forEach((p) => {
@@ -1535,6 +1803,7 @@ export class RealSim {
           <button class="rs-tbtn rs-now" data-rate="0" title="Zurück zu jetzt, Echtzeit [0]">JETZT</button>
         </div>
         <div class="rs-rate" id="rs-drive"></div>
+        <div class="rs-rate hidden" id="rs-system"></div>
         <div class="rs-keys"><b>N</b> Sternenkarte · <b>X</b> hinfliegen<br><b>, .</b> Zeit · <b>F2</b> Anzeigen aus<span id="rs-key-hold"><br><b>B</b> Bahn halten</span></div>
         <div class="rs-land hidden" id="rs-land"></div>
       </div>
@@ -1545,6 +1814,7 @@ export class RealSim {
       date: root.querySelector('#rs-date'),
       rate: root.querySelector('#rs-rate'),
       drive: root.querySelector('#rs-drive'),
+      system: root.querySelector('#rs-system'),
       land: root.querySelector('#rs-land'),
       keyHold: root.querySelector('#rs-key-hold'),
     };
@@ -1619,7 +1889,7 @@ export class RealSim {
     // The big spacecraft: named when clear of Earth on screen, in front, not too far, not filling the view
     const earthS = screen.get(this.earth);
     this.crafts.list.forEach((c) => {
-      if (!c.major) return;
+      if (!c.major || this.away) return;
       _v.copy(c.group.position).project(this.camera);
       const d = c.group.position.distanceTo(cam);
       let showLabel = this.showLabels && _v.z < 1 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1 && d * KM < 2e6;
@@ -1637,18 +1907,40 @@ export class RealSim {
     this.hud.date.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`;
     this.hud.rate.textContent = this.rateIndex === REALTIME ? 'Echtzeit' : RATES[this.rateIndex][1];
     this.hud.rate.classList.toggle('rs-fast', this.rateIndex !== REALTIME);
-    this.hud.drive.textContent = this.gravityLive() ? `Schwerefeld ${displayName(this.frame.name)} · freier Fall`
+    this.hud.drive.textContent = this.goto && this.goto.star ? 'Sprung zwischen den Sternen' : this.gravityLive() ? `Schwerefeld ${displayName(this.frame.name)} · freier Fall`
       : this.driveMult > 1.5 ? `Marschantrieb ×${fmtNum(this.driveMult, 0)}` : 'Marschantrieb aus (nah am Boden)';
     this.hud.keyHold.classList.toggle('hidden', !this.gravityOn);
+    // Out among the stars: which system, and how far from home
+    const sysText = this.away ? `System ${this.system.name} · ${fmtNum(this.obsPc.length() / 0.306601, 2)} Lj von der Sonne` : '';
+    if (sysText !== this.sysText) {
+      this.sysText = sysText;
+      this.hud.system.textContent = sysText;
+      this.hud.system.classList.toggle('hidden', !sysText);
+    }
     // Landing on the Moon or Mars: L, when near enough; lifting off again
     const ld = this.lander;
-    const landText = ld.state === 'landed' ? '<b>L</b> Abheben · <b>U</b> aufstehen, Bodenluke im Frachtraum'
+    const landText = ld.state === 'landed' ? '<b>L</b> Abheben · <b>E</b> aussteigen (Bodenschleuse)'
       : ld.state === 'descent' ? `Landeanflug · ${fmtDist(Math.max(0, ld.alt - CLEAR - (ld.ready ? ld.hGround : ld.hSite)) / 1000)}`
         : ld.state === 'ascent' ? 'Steigflug' : ld.canLand() ? `<b>L</b> ${ld.landPrompt()}` : '';
     if (landText !== this.landText) {
       this.landText = landText;
       this.hud.land.innerHTML = landText;
       this.hud.land.classList.toggle('hidden', !landText);
+    }
+    // And beside the sight, where the eyes are: L the moment the ground is near enough, L again to lift off
+    const game = this.game;
+    const seated = !game.onFoot.active && game.flying();
+    const prompt = !seated ? '' : ld.state === 'landed' ? '<span class="key">L</span>Abheben'
+      : ld.canLand() ? `<span class="key">L</span>${ld.landPrompt()}` : '';
+    if (prompt !== this.landPromptText) {
+      this.landPromptText = prompt;
+      if (!this.landPromptEl) {
+        this.landPromptEl = document.createElement('div');
+        this.landPromptEl.className = 'stand-prompt land-prompt hidden';
+        document.getElementById('hud').appendChild(this.landPromptEl);
+      }
+      this.landPromptEl.innerHTML = prompt;
+      this.landPromptEl.classList.toggle('hidden', !prompt);
     }
 
   }

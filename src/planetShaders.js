@@ -1554,6 +1554,7 @@ void main() {
 export const SUN_FRAGMENT = NOISE_GLSL + BODY_UNIFORMS + /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 uniform float uSunHDR;
+uniform vec3 uStarTint;
 void main() {
   vec3 n = normalize(vRel);
   vec3 o = normalize(vObj);
@@ -1578,8 +1579,8 @@ void main() {
   // Limb darkening I(mu) = 1 - u (1 - mu^a), stronger for shorter wavelengths: the edge is dimmer and warmer
   vec3 u = vec3(0.56, 0.67, 0.80);
   vec3 limb = 1.0 - u * (1.0 - pow(vec3(mu), vec3(0.6)));
-  vec3 white = vec3(1.0, 0.95, 0.86);
-  gl_FragColor = vec4(white * limb * I * uSunHDR, 1.0);
+  // The Sun's white, or another star's colour (realStars.js)
+  gl_FragColor = vec4(uStarTint * limb * I * uSunHDR, 1.0);
   #include <logdepthbuf_fragment>
 }
 `;

@@ -110,7 +110,7 @@ export class RealMaps {
   }
 
   body(name) {
-    return this.sim.planets.find((p) => p.name === name);
+    return (this.sim.solPlanets || this.sim.planets).find((p) => p.name === name);
   }
 
   async load() {
