@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 
-// Shadows on the Moon's ground (moonSurface.js) from what stands on it: the ship, its legs, the boulders and the
+// Shadows on the Moon's ground (landing.js) from what stands on it: the ship, its legs, the boulders and the
 // astronaut. The ground's own shadows (hills, crater walls) are traced on the height field; these come from a
 // depth picture taken from the Sun, taken fresh every frame while landed. Everything that should cast one is put
 // in SHADOW_LAYER; everything that should receive one samples the picture: the ground in its own shader, the
 // astronaut and the boulders through patchMoonShadow().
 //
-// The uniforms are shared: moonSurface fills them, the materials only read them. Off (uShOn 0), nothing changes.
+// The uniforms are shared: landing.js fills them, the materials only read them. Off (uShOn 0), nothing changes.
 
 export const SHADOW_LAYER = 7;
 

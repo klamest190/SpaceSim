@@ -50,3 +50,15 @@ Ohne Internet bleibt es bei den Karten oben.
 Bahndaten: CelesTrak (öffentliche NORAD-Daten), alle 12 Stunden frisch geladen. Ohne Verbindung gelten die
 eingebauten Daten: `src/realCraftData.js` (ISS, Tiangong, Hubble, GPS, Galileo, Stand 04.12.2026) und
 `public/data/swarm.json` (Starlink, OneWeb, Kuiper, Stand 05.12.2026).
+
+## Landen (Taste L, Mond und Mars)
+
+Die Höhen beim Landen stammen von Laser-Höhenmessern:
+
+| Datei | Körper | Quelle |
+|---|---|---|
+| moon_height.jpg | Mond | NASA SVS, CGI Moon Kit: LRO LOLA Höhenmodell (siehe oben) |
+| mars_height.png | Mars | NASA/GSFC, Mars Global Surveyor MOLA, PDS MEGDR „MEGT90N000EB“ (1/16°, Median-Topographie über dem Areoid), auf 1/8° gemittelt und auf 4 m gerundet. Höhe + 10.000 m als 16 Bit: Rot = oberes Byte, Grün = unteres Byte |
+
+Alles Feinere (Hügel, Krater unter etwa 10 km, Dünen, Felsen) wird beim Landen berechnet und ist erfunden, aber an jeder
+Stelle bei jeder Landung gleich.

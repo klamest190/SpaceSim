@@ -986,8 +986,8 @@ export class UI {
       const real = this.game.real;
       if (fighting) keys = PROMPT_KEYS.combat;
       else if (!target) keys = null;
-      // realistic mode, close over the Moon with it targeted: L sets down on it
-      else if (real && real.lander && real.moon && target === real.moon.proxy && real.lander.canLand()) keys = PROMPT_KEYS.land;
+      // realistic mode, close over the Moon or Mars with it targeted: L sets down on it
+      else if (real && real.lander && real.lander.canLandOn(target)) keys = PROMPT_KEYS.land;
       else if (target.kind === 'npc' && targetPos.distanceTo(ship.position) < 2500) keys = PROMPT_KEYS.ship;
       else if (ship.stationHold) keys = PROMPT_KEYS.hold;
       else if (ship.autopilotActive) keys = null; // still closing in on the hold point

@@ -22,7 +22,7 @@ const BELOW = 1.4;                 // m under the hull where you float out, and 
 const HOME_SPEED = 6;              // m/s at most on the way back
 const FADE = 0.45;                 // s to black and back while the hatch cycles
 const PUFFS = 90;
-// On the Moon's ground (moonSurface.js): walking and hopping in a sixth of Earth's pull
+// On the ground of the Moon or Mars (landing.js): walking and hopping in a sixth or a third of Earth's pull
 const FEET = 1.23;                 // m from the middle of the body down to the soles
 const WALK = 1.4, LOPE = 3.0;      // m/s; running on the Moon is a bounding lope
 const HOP = 2.2;                   // m/s up: a hop of one and a half metres
@@ -219,7 +219,7 @@ export class Eva {
       this.vel.set(0, 0, 0);
       this.yaw = 0;
       this.pitch = -0.12;
-      this.puffPoints.material.color.setHex(0x8f8b84);
+      this.puffPoints.material.color.setHex(ld.dustColor);
       this.puffPoints.material.size = 0.008;
     } else {
       this.pos.copy(this.outer).add(_v.set(0, -BELOW, 0));
@@ -241,11 +241,11 @@ export class Eva {
     this.hintEl.classList.remove('faded');
     this.hintTimer = 12;
     this.fadeTarget = 0;
-    this.hud.querySelector('.walk-room').textContent = this.surface ? 'EVA · MONDOBERFLÄCHE' : 'EVA · JETPACK';
+    this.hud.querySelector('.walk-room').textContent = this.surface ? `EVA · ${g.real.lander.surfaceTitle}` : 'EVA · JETPACK';
     this.hintEl.textContent = this.surface
       ? 'WASD gehen · Shift laufen · Leertaste hüpfen · V Ansicht · F unter der Luke: einsteigen'
       : 'WASD schieben · Leertaste / Strg hoch, runter · Q / E rollen · Shift stark · X bremsen · H zurück · V Ansicht · F an der Luke: einsteigen';
-    g.hud.toast(this.surface ? 'Du stehst auf dem Mond. Ein Sechstel der Erdschwere: Leertaste hüpft.' : 'Draußen. Das Schiff hält seine Position.', 'info');
+    g.hud.toast(this.surface ? g.real.lander.standText : 'Draußen. Das Schiff hält seine Position.', 'info');
   }
 
   // Back in through the hatch
@@ -594,7 +594,7 @@ export class Eva {
     const sp = this.vel.length();
     const far = d > 1000;
     this.infoEl.innerHTML = this.surface
-      ? `MOND · ${g.real.lander.placeName()}<br>SCHIFF ${fmtDist(Math.hypot(this.pos.x - this.outer.x, this.pos.z - this.outer.z))} · ${fmt(Math.hypot(this.vel.x, this.vel.z))} m/s`
+      ? `${g.real.lander.label.toUpperCase()} · ${g.real.lander.placeName()}<br>SCHIFF ${fmtDist(Math.hypot(this.pos.x - this.outer.x, this.pos.z - this.outer.z))} · ${fmt(Math.hypot(this.vel.x, this.vel.z))} m/s`
       : `SCHIFF ${fmtDist(d)} · ${fmt(sp)} m/s${this.home ? ' · <b>RÜCKFLUG</b>' : ''}${far ? '<br><span class="warn">Weit draußen: H fliegt zurück</span>' : ''}`;
     // The hatch marker: where it is on screen, or at the edge towards it
     _v.copy(this.hatchMesh.position).project(g.camera);

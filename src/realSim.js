@@ -17,7 +17,7 @@ import { RealSwarm } from './realSwarm';
 import { StarMap } from './starMap';
 import { EXTRA_BODIES, EXTRA_MOONS, BODY_ORDER } from './realBodies';
 import { RealComets } from './realComets';
-import { MoonSurface, CLEAR } from './moonSurface';
+import { Lander, CLEAR } from './landing';
 import { CAREER_ENABLED } from './modes';
 import { assignGravity, groundRadius, OrbitView } from './realGravity';
 import { RealCrafts, CRAFT_FRAME_KM } from './realCraft';
@@ -313,7 +313,7 @@ export class RealSim {
     // Starlink, OneWeb and Kuiper: thousands of points of light in low orbit
     this.swarm = new RealSwarm(this, { km: KM });
     this.starMap = new StarMap(this, { km: KM, toReal: TO_REAL });
-    this.lander = new MoonSurface(this, { km: KM, l2r: L2R });
+    this.lander = new Lander(this, { km: KM, l2r: L2R });
     game.ui.navMap = this.starMap;
     document.body.classList.add('real-mode');
   }
@@ -548,6 +548,8 @@ export class RealSim {
       st.mesh.position.set(-4e9, 4e9, 0);
       if (st.velocity) st.velocity.set(0, 0, 0);
     });
+    // the career's faint belt dust (drawn on top of a planet's sky otherwise)
+    if (ss.beltDust) ss.beltDust.visible = false;
     if (ss.asteroidGroup) {
       ss.asteroidGroup.visible = false;
       ss.asteroidGroup.position.set(0, -4e9, 0);
@@ -1189,6 +1191,9 @@ export class RealSim {
       return;
     }
     let { alt } = this.nearestSurface();
+    // Landing or landed: the true ground counts (Olympus Mons stands 20 km over the mean sphere)
+    const ld = this.lander;
+    if (ld.active) alt = Math.max(0, ld.alt - CLEAR - (ld.ready ? ld.hGround : ld.hSite)) / 1000 / KM;
     // A spacecraft close by counts like the ground: the drive eases off before it
     const near = this.crafts.nearest(5000);
     if (near) alt = Math.min(alt, near.km / KM);
@@ -1198,6 +1203,12 @@ export class RealSim {
   }
 
   altimeterText() {
+    // Landing: the height over the true ground below, not over the body's mean sphere
+    const ld = this.lander;
+    if (ld.active && ld.body) {
+      const ground = ld.alt - CLEAR - (ld.ready ? ld.hGround : ld.hSite);
+      return `${fmtDist(Math.max(0, ground) / 1000)} über ${displayName(ld.body.name)}`;
+    }
     const { body, alt } = this.nearestSurface();
     if (!body || alt > body.radius * 60) return null;
     return `${fmtDist(Math.max(0, alt) * KM)} über ${displayName(body.name)}`;
@@ -1219,7 +1230,7 @@ export class RealSim {
     if (this.goto) {
       if (delta > 0) this.flyGoto(delta);
     } else if (this.lander.active) {
-      // Landing, landed or lifting off: pinned over a spot of the turning Moon
+      // Landing, landed or lifting off: pinned over a spot of the turning body
       this.lander.pin(delta);
     } else {
       this.offset.addScaledVector(_v.copy(ship.position).sub(this.lastLocal), L2R * this.driveMult);
@@ -1242,7 +1253,7 @@ export class RealSim {
     if (!this.goto && !this.lander.active) this.pickFrame();
     if (!this.lander.active) this.keepClear();
     if (!this.goto && !this.lander.active) this.crafts.contact(frameTime);
-    // Lifting off the Moon, arriving from a long flight or switching gravity on: straight onto a circular orbit
+    // Lifting off the ground, arriving from a long flight or switching gravity on: straight onto a circular orbit
     if (this.wasLanding && !this.lander.active) this.settleOrbit = this.gravityOn;
     this.wasLanding = this.lander.active;
     if (this.settleOrbit && !this.goto && !this.lander.active) {
@@ -1263,6 +1274,7 @@ export class RealSim {
     this.crafts.place();
     this.swarm.update();
     this.lightShip();
+    this.lander.afterLight();
     this.updateView(frameTime);
     this.updateHud(frameTime);
     const show = g.simRunning && !this.clean && !(g.photo && g.photo.active) && !g.onFoot.active;
@@ -1372,7 +1384,7 @@ export class RealSim {
     const g = this.game;
     const glare = g.glare;
     glare.update(this);
-    glare.pass.uniforms.uStrength.value *= GLARE_KEEP;
+    glare.pass.uniforms.uStrength.value *= GLARE_KEEP * this.lander.glareScale();
     const seated = g.simRunning && g.ship.cameraMode === 'cockpit' && !g.onFoot.active && !(g.photo && g.photo.active);
     glare.pass.uniforms.uDirt.value = seated ? 1 : 0;
   }
@@ -1628,11 +1640,11 @@ export class RealSim {
     this.hud.drive.textContent = this.gravityLive() ? `Schwerefeld ${displayName(this.frame.name)} · freier Fall`
       : this.driveMult > 1.5 ? `Marschantrieb ×${fmtNum(this.driveMult, 0)}` : 'Marschantrieb aus (nah am Boden)';
     this.hud.keyHold.classList.toggle('hidden', !this.gravityOn);
-    // Landing on the Moon: L, when near enough; lifting off again
+    // Landing on the Moon or Mars: L, when near enough; lifting off again
     const ld = this.lander;
     const landText = ld.state === 'landed' ? '<b>L</b> Abheben · <b>U</b> aufstehen, Bodenluke im Frachtraum'
       : ld.state === 'descent' ? `Landeanflug · ${fmtDist(Math.max(0, ld.alt - CLEAR - (ld.ready ? ld.hGround : ld.hSite)) / 1000)}`
-        : ld.state === 'ascent' ? 'Steigflug' : ld.canLand() ? '<b>L</b> Auf dem Mond landen' : '';
+        : ld.state === 'ascent' ? 'Steigflug' : ld.canLand() ? `<b>L</b> ${ld.landPrompt()}` : '';
     if (landText !== this.landText) {
       this.landText = landText;
       this.hud.land.innerHTML = landText;
