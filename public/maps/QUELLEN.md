@@ -14,7 +14,7 @@ nicht die echte Oberfläche, nur ein Platzhalter.
 | earth_night.jpg | Erde, Stadtlichter | NASA Earth Observatory, Black Marble 2016 (Suomi NPP VIIRS) |
 | earth_clouds.jpg | Erde, Wolken | NASA Visible Earth, „cloud_combined_2048“ (MODIS) |
 | moon.jpg | Mond | NASA SVS, CGI Moon Kit: LRO LROC WAC Farbmosaik |
-| moon_height.jpg | Mond, Höhen | NASA SVS, CGI Moon Kit: LRO LOLA Höhenmodell (ldem_3_8bit) |
+| moon_height.png | Mond, Höhen | NASA SVS, CGI Moon Kit: LRO LOLA Höhenmodell (ldem_16_uint, 1/16°), auf 1/8° gemittelt. Höhe über 1737,4 km + 10.000 m als 16 Bit: Rot = oberes Byte, Grün = unteres Byte |
 | mercury.jpg | Merkur | NASA/JHU APL/Carnegie, MESSENGER MDIS Globalmosaik |
 | mars.jpg | Mars | NASA/USGS, Viking MDIM 2.1 Farbmosaik |
 | jupiter.jpg | Jupiter | NASA/JPL/Space Science Institute, Cassini, Zylinderkarte Dezember 2000 (PIA07782) |
@@ -39,11 +39,23 @@ Ohne eigene Karte (dort verdecken Wolken oder Dunst die Oberfläche, es gibt kei
 Aufnahme, oder es ist ein Komet): Sonne, Venus, Saturn, Uranus, Neptun, Titan, Triton, Deimos, Halley, Encke.
 Sie behalten die berechneten Oberflächen.
 
-## Erde aus der Nähe (wird beim Fliegen nachgeladen)
+## Erde, Mond, Mars und Merkur aus der Nähe (wird beim Fliegen nachgeladen)
 
-Unter dem Schiff lädt das Spiel feinere Kacheln der Erde nach, bis 500 m pro Pixel, aus den NASA Global Imagery
-Browse Services (GIBS, gemeinfrei): tagsüber „BlueMarble_NextGeneration“, nachts „VIIRS_Black_Marble“ (2016).
+Unter dem Schiff lädt das Spiel feinere Kacheln nach (gemeinfrei):
+
+- Erde: bis 500 m pro Pixel aus den NASA Global Imagery Browse Services (GIBS): tagsüber
+  „BlueMarble_NextGeneration“, nachts „VIIRS_Black_Marble“ (2016).
+- Mond: NASA Solar System Treks (trek.nasa.gov), LRO-WAC-Mosaik „LRO_WAC_Mosaic_Global_303ppd_v02“, bis etwa 80 m pro Pixel.
+- Mars: NASA Solar System Treks, Viking-Farbmosaik „Mars_Viking_MDIM21_ClrMosaic_global_232m“, bis etwa 330 m pro Pixel.
+- Merkur: NASA Solar System Treks, MESSENGER-MDIS-Mosaik „Mercury_MESSENGER_MDIS_Basemap_BDR_Mosaic_Global_166m“,
+  bis etwa 230 m pro Pixel.
+
+Das Spiel nimmt aus den Kacheln nur die feine Struktur, Farbe und Jahreszeit bleiben die der Karten oben.
 Ohne Internet bleibt es bei den Karten oben.
+
+Die Relief-Schattierung von Mond und Mars aus der Umlaufbahn kommt aus moon_height.png und mars_height.png (unten).
+Die Wolkenhöhen der Erde sind nicht gemessen: das Spiel leitet sie aus der Wolkendichte der Wolkenkarte ab
+(dichte Wolken höher, in den Tropen am höchsten).
 
 ## Satelliten
 
@@ -57,7 +69,7 @@ Die Höhen beim Landen stammen von Laser-Höhenmessern:
 
 | Datei | Körper | Quelle |
 |---|---|---|
-| moon_height.jpg | Mond | NASA SVS, CGI Moon Kit: LRO LOLA Höhenmodell (siehe oben) |
+| moon_height.png | Mond | NASA SVS, CGI Moon Kit: LRO LOLA Höhenmodell (siehe oben) |
 | mars_height.png | Mars | NASA/GSFC, Mars Global Surveyor MOLA, PDS MEGDR „MEGT90N000EB“ (1/16°, Median-Topographie über dem Areoid), auf 1/8° gemittelt und auf 4 m gerundet. Höhe + 10.000 m als 16 Bit: Rot = oberes Byte, Grün = unteres Byte |
 
 Alles Feinere (Hügel, Krater unter etwa 10 km, Dünen, Felsen) wird beim Landen berechnet und ist erfunden, aber an jeder

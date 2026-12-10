@@ -1622,7 +1622,7 @@ export class RealSim {
         else slots[i].set(0, 0, 0, 0);
       }
     });
-    if (this.maps.earthDetail && !this.away) this.maps.earthDetail.update(this.camera, KM, frameTime);
+    if (!this.away) this.maps.updateDetail(this.camera, frameTime);
     this.planets.forEach((p) => p.body.updateView(this.camera));
     if (!this.away) this.plumes.forEach(({ moon, plumes }) => plumes.update(this.camera, this.time, this.renderer, this.sunVisibilityAt(moon.group.position, moon)));
 

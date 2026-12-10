@@ -47,6 +47,7 @@ const GROUND_RANGE = {
 };
 
 const _q = new THREE.Quaternion();
+const _m4 = new THREE.Matrix4();
 
 // Bake pass 2 and read it back: heights, open water and cloud cover for the CPU (terrain and collisions)
 function bakeGroundData(renderer, defines, seed, width, range) {
@@ -343,6 +344,11 @@ export class PlanetBody {
       uBump: { value: data.bump || 0 },
       uCloudShift: { value: 0 },
       uCloudAlt: { value: data.clouds ? R * data.clouds.altitude : 0 },
+      uCloudBase: { value: data.clouds ? R * (data.clouds.base || 0) : 0 },
+      uCloudInv: { value: new THREE.Matrix3() },
+      // A body's own elevation map (realMaps.js; HEIGHT_MAP)
+      uHeightMap: { value: null },
+      uHeightScale: { value: 0 },
       uRingNormal: { value: new THREE.Vector3(0, 1, 0) },
       uRingRange: { value: new THREE.Vector2(1, 2) },
       uAtmoTop: { value: this.atmosphereTop },
@@ -426,6 +432,7 @@ export class PlanetBody {
       u.uMultiScat.value = su ? su.uMultiScat.value : bakeMultiScatter(renderer, u, atmo, atmo.mieCol ? { MIE_TINT: '' } : {});
       atmoDefines.MULTI_SCAT = '';
       if (atmo.ozone) atmoDefines.OZONE = '';
+      if (atmo.airglow) atmoDefines.AIRGLOW = '';
     }
     this.atmoDefines = atmoDefines;
     Object.assign(defines, atmoDefines);
@@ -544,6 +551,13 @@ export class PlanetBody {
     u.uSunDirObj.value.copy(u.uSunDir.value).applyQuaternion(_q);
     this.tilt.getWorldQuaternion(_q);
     u.uRingNormal.value.set(0, 1, 0).applyQuaternion(_q);
+    if (this.clouds) {
+      // The cloud layer's own orientation, for the march through it; from inside, its far side carries it
+      this.clouds.updateWorldMatrix(true, false);
+      _q.setFromRotationMatrix(_m4.extractRotation(this.clouds.matrixWorld)).invert();
+      u.uCloudInv.value.setFromMatrix4(_m4.makeRotationFromQuaternion(_q));
+      this.clouds.material.side = u.uCamLocal.value.length() < this.clouds.scale.x ? THREE.BackSide : THREE.FrontSide;
+    }
     if (this.atmosphere) {
       // From inside the shell only its far side is left to draw the sky on
       this.atmosphere.material.side = u.uCamLocal.value.length() < this.atmosphere.scale.x ? THREE.BackSide : THREE.FrontSide;

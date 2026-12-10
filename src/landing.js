@@ -24,7 +24,6 @@ import { MOON_SHADOW, SHADOW_GLSL, SHADOW_LAYER, patchMoonShadow } from './moonS
 
 const UNIT = 0.1;                         // ship-world units per metre (as the ship's interior)
 export const CLEAR = 4.6;                 // the ship's centre over the ground, standing on its legs (m)
-const H_LOW = -9130, H_SPAN = 19890;      // what 0 and 255 in the 8-bit LOLA map stand for (m)
 const RANGE_RADII = 3.45;                 // L lands from this many radii up or lower (an X flight stops 2.2 radii up)
 
 // ----- the bodies one can land on ---------------------------------------------------------------------------
@@ -38,9 +37,9 @@ const LAYERS = [
 const BODIES = {
   Moon: {
     label: 'Mond', dative: 'dem Mond', surface: 'MONDOBERFLÄCHE', R: 1737400, gravity: 1.62, ascent: 25000,
-    heightUrl: '/maps/moon_height.jpg', colorUrl: '/maps/moon.jpg',
-    // 8 bits: 0..255 over the LOLA span
-    height: (map, lat, lon) => H_LOW + (sampleMap(map, lat, lon, 0) / 255) * H_SPAN,
+    heightUrl: '/maps/moon_height.png', colorUrl: '/maps/moon.jpg',
+    // 16 bits in red (high byte) and green (low byte), metres + 10.000 over 1737.4 km (as Mars)
+    height: (map, lat, lon) => sampleMap(map, lat, lon, 0) * 256 + sampleMap(map, lat, lon, 1) - 10000,
     // The patches: half their width, points along a side, the smallest crater cell they show, how far a shadow is traced
     patches: [
       { half: 36000, n: 361, minCell: 1100, trace: 40000, fade: true },

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { EarthDetail } from './earthDetail';
+import { SurfaceDetail, DETAIL_BODIES } from './surfaceDetail';
 
 // The real faces of the bodies for the realistic mode: global maps from spacecraft, public domain (NASA, USGS; the
 // sources are listed in public/maps/QUELLEN.md). They replace the career's invented surfaces on the true-size
@@ -12,13 +12,14 @@ import { EarthDetail } from './earthDetail';
 
 const BASE = `${import.meta.env.BASE_URL}maps/`;
 
-// color: the map; height: an elevation map (0..1) for the relief; tint: a black-and-white map coloured by the
-// body's true hue; grey: a false-colour map read as brightness only; bump: relief strength (true is about 0.2 for
-// the Moon's 20 km of relief in units of 100 km; a little more reads better from orbit); lava: glowing paterae
+// color: the map; height: a laser altimeter's elevation map (16 bits: metres + 10.000 in red and green) for the
+// relief, with relief: its exaggeration (1 = true; a little more reads better from orbit, where the map's own
+// shading already carries the small features); tint: a black-and-white map coloured by the body's true hue;
+// grey: a false-colour map read as brightness only; lava: glowing paterae
 const MAPS = {
   Mercury: { color: 'mercury.jpg', tint: [1.0, 0.93, 0.84] },
-  Moon: { color: 'moon.jpg', height: 'moon_height.jpg', bump: 0.45 },
-  Mars: { color: 'mars.jpg' },
+  Moon: { color: 'moon.jpg', height: 'moon_height.png', relief: 1.4 },
+  Mars: { color: 'mars.jpg', height: 'mars_height.png', relief: 1.4 },
   Jupiter: { color: 'jupiter.jpg' },
   Io: { color: 'io.jpg', lava: true },
   Europa: { color: 'europa.jpg', tint: [1.0, 0.93, 0.82] },
@@ -44,6 +45,59 @@ const MAPS = {
 };
 // Earth by the season: Blue Marble for January, April, July and October (snow and green follow the date)
 const EARTH_MONTHS = [1, 4, 7, 10];
+
+let flat = null;
+function flatHeight() {
+  if (!flat) {
+    flat = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+    flat.needsUpdate = true;
+  }
+  return flat;
+}
+
+// An elevation map as a texture: kilometres in half floats (red), laid out like the colour maps (makeTexture), with
+// its mip levels averaged here (the GPU cannot always make them for float textures)
+function heightTexture(img) {
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const d = pixels(img);
+  let level = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = (h - 1 - y) * w;
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      level[row + (w - 1 - x)] = (d[i] * 256 + d[i + 1] - 10000) / 1000;
+    }
+  }
+  const mipmaps = [];
+  let lw = w, lh = h;
+  for (;;) {
+    const half = new Uint16Array(lw * lh);
+    for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(level[i]);
+    mipmaps.push({ data: half, width: lw, height: lh });
+    if (lw === 1 && lh === 1) break;
+    const nw = Math.max(1, lw >> 1), nh = Math.max(1, lh >> 1);
+    const next = new Float32Array(nw * nh);
+    for (let y = 0; y < nh; y++) {
+      const y0 = Math.min(lh - 1, y * 2), y1 = Math.min(lh - 1, y * 2 + 1);
+      for (let x = 0; x < nw; x++) {
+        const x0 = Math.min(lw - 1, x * 2), x1 = Math.min(lw - 1, x * 2 + 1);
+        next[y * nw + x] = 0.25 * (level[y0 * lw + x0] + level[y0 * lw + x1] + level[y1 * lw + x0] + level[y1 * lw + x1]);
+      }
+    }
+    level = next;
+    lw = nw;
+    lh = nh;
+  }
+  const tex = new THREE.DataTexture(mipmaps[0].data, w, h, THREE.RedFormat, THREE.HalfFloatType);
+  tex.mipmaps = mipmaps;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 function loadImage(file) {
   return new Promise((resolve, reject) => {
@@ -99,14 +153,35 @@ export class RealMaps {
     this.earthImages = new Map();
     this.loading = false;
     this.done = [];
-    // Fine tiles under the ship, streamed while flying low over Earth
-    try {
-      this.earthDetail = new EarthDetail(sim, this.body('Earth'));
-    } catch (e) {
-      console.warn(e);
-      this.earthDetail = null;
-    }
+    // Fine tiles under the ship, streamed while flying low over Earth, the Moon, Mars and Mercury
+    this.details = [];
+    DETAIL_BODIES.forEach((name) => {
+      const p = this.body(name);
+      if (!p) return;
+      try {
+        this.details.push(new SurfaceDetail(sim, p, name));
+      } catch (e) {
+        console.warn(e);
+      }
+    });
+    this.earthDetail = this.details.find((d) => d.body.name === 'Earth') || null;
+    // The relief of the bodies with an elevation map: a shader of its own from the start (no recompiling later),
+    // flat until the map is in
+    Object.entries(MAPS).forEach(([name, spec]) => {
+      const p = spec.height && this.body(name);
+      if (!p) return;
+      const mat = p.body.mesh.material;
+      mat.defines.HEIGHT_MAP = '';
+      mat.needsUpdate = true;
+      p.body.uniforms.uHeightMap.value = flatHeight();
+      p.body.uniforms.uHeightScale.value = 0;
+    });
     this.load().catch((e) => console.warn(e));
+  }
+
+  // The fine tiles round the point below the camera (only for the body it is near)
+  updateDetail(camera, dt) {
+    this.details.forEach((d) => d.update(camera, dt));
   }
 
   body(name) {
@@ -191,8 +266,6 @@ export class RealMaps {
     const img = await loadImage(spec.color);
     const w = img.naturalWidth, h = img.naturalHeight;
     const c = pixels(img);
-    let height = null;
-    if (spec.height) height = pixels(await loadImage(spec.height), w, h);
     const tint = spec.tint || [1, 1, 1];
     const lum = (i) => 0.299 * c[i] + 0.587 * c[i + 1] + 0.114 * c[i + 2];
     u.uColorMap.value = makeTexture(this.renderer, w, h, (i, x, y, out) => {
@@ -206,10 +279,17 @@ export class RealMaps {
         out[1] = c[i + 1];
         out[2] = c[i + 2];
       }
-      // Height for the relief where there is an elevation map; level ground elsewhere (no invented craters)
-      out[3] = height ? height[i] : 128;
+      // level ground in the old relief channel: the relief comes from the elevation map, or from the map's shading
+      out[3] = 128;
     });
-    u.uBump.value = spec.bump || 0;
+    u.uBump.value = 0;
+    if (spec.height) {
+      const old = u.uHeightMap.value;
+      u.uHeightMap.value = heightTexture(await loadImage(spec.height));
+      if (old && old !== flat) old.dispose();
+      // world units per kilometre: the body's radius in units over its true radius
+      u.uHeightScale.value = (spec.relief || 1) * p.data.radius / p.data.realRadius;
+    }
     if (spec.lava) {
       // Io's dark paterae are its hot volcanic centres: they glow on the night side
       u.uAuxMap.value = makeTexture(this.renderer, w / 2, h / 2, (i, x, y, out) => {

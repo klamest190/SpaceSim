@@ -1205,6 +1205,7 @@ uniform vec3 uSunDirObj;
 uniform float uBump;
 uniform float uCloudShift;
 uniform float uCloudAlt;
+uniform float uCloudBase;
 uniform vec3 uRingNormal;
 uniform vec2 uRingRange;
 #ifdef HAS_ATMO
@@ -1213,8 +1214,8 @@ uniform vec2 uRingRange;
 ` + RAY_SPHERE + /* glsl */ `
 #endif
 
-#ifdef EARTH_DETAIL
-// Fine tiles under the ship (earthDetail.js): four windows of 4 x 4 tiles, each wrapped round in its texture.
+#ifdef SURFACE_DETAIL
+// Fine tiles under the ship (surfaceDetail.js): four windows of 4 x 4 tiles, each wrapped round in its texture.
 // uDetailWin: first tile column and row, degrees per tile (0 = off), tiles round the globe
 uniform sampler2D uDetail0;
 uniform sampler2D uDetail1;
@@ -1250,12 +1251,59 @@ float detailLevel(sampler2D tex, int li, vec2 ll, vec2 llx, vec2 lly, inout vec3
   vec2 gy = vec2(lly.x, -lly.y) / win.z * 0.25;
   vec4 hi = textureGrad(tex, uv, gx, gy);
   float lodScreen = log2(max(max(length(gx), length(gy)) * 2048.0, 1e-6));
-  vec4 lo = textureLod(tex, uv, max(lodScreen, uDetailBaseLod[li]));
+  // The blurred tile, read from inside its own slot: the neighbouring slot may hold a tile from the far side of
+  // the window (where it wraps) or none yet, and blurred across the edge it would draw lines along the tiles
+  float lodLo = max(lodScreen, uDetailBaseLod[li]);
+  vec2 slot0 = floor(uv * 4.0) * 0.25;
+  float inset = min(1.5 * exp2(lodLo) / 2048.0, 0.124);
+  vec4 lo = textureLod(tex, clamp(uv, slot0 + inset, slot0 + 0.25 - inset), lodLo);
   vec3 r = (toLinear(hi.rgb) + 0.004) / (toLinear(lo.rgb) + 0.004);
   ratio = mix(ratio, clamp(r, vec3(0.25), vec3(4.0)), w);
+#ifdef EARTH
   ocean = mix(ocean, detailOcean(hi.rgb), w);
   light = mix(light, hi.a, w);
+#endif
   return w;
+}
+#endif
+
+#ifdef HEIGHT_MAP
+// Relief from an elevation map of its own (realMaps.js: kilometres, half floats, mip levels made on the CPU).
+// Read through a cubic B-spline, slopes and all, so the light runs smoothly over the texel grid instead of showing
+// it as facets and steps: four bilinear taps for each slope (the weights of each pair share a sign).
+uniform sampler2D uHeightMap;
+uniform float uHeightScale;   // world units per kilometre of height, any exaggeration included
+void bsplineW(float t, out vec4 w, out vec4 d) {
+  float t2 = t * t;
+  float s = 1.0 - t;
+  w = vec4(s * s * s, 4.0 - 6.0 * t2 + 3.0 * t2 * t, 1.0 + 3.0 * t + 3.0 * t2 - 3.0 * t2 * t, t2 * t) / 6.0;
+  d = vec4(-s * s, 3.0 * t2 - 4.0 * t, -3.0 * t2 + 2.0 * t + 1.0, t2) * 0.5;
+}
+float heightTap(vec2 p, vec2 size, float lod) {
+  return textureLod(uHeightMap, p / size, lod).r;
+}
+// Slopes of the height field per texel of the given level: x towards +u, y towards +v
+vec2 heightSlope(vec2 uv, float lod) {
+  vec2 size = vec2(textureSize(uHeightMap, int(lod)));
+  vec2 p = uv * size - 0.5;
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  vec4 wx, dx, wy, dy;
+  bsplineW(f.x, wx, dx);
+  bsplineW(f.y, wy, dy);
+  vec2 sx = vec2(wx.x + wx.y, wx.z + wx.w);
+  vec2 ox = vec2(-0.5 + wx.y / sx.x, 1.5 + wx.w / sx.y);
+  vec2 sy = vec2(wy.x + wy.y, wy.z + wy.w);
+  vec2 oy = vec2(-0.5 + wy.y / sy.x, 1.5 + wy.w / sy.y);
+  vec2 tx = vec2(dx.x + dx.y, dx.z + dx.w);
+  vec2 odx = vec2(-0.5 + dx.y / tx.x, 1.5 + dx.w / tx.y);
+  vec2 ty = vec2(dy.x + dy.y, dy.z + dy.w);
+  vec2 ody = vec2(-0.5 + dy.y / ty.x, 1.5 + dy.w / ty.y);
+  float hx = tx.x * (sy.x * heightTap(i + vec2(odx.x, oy.x), size, lod) + sy.y * heightTap(i + vec2(odx.x, oy.y), size, lod))
+           + tx.y * (sy.x * heightTap(i + vec2(odx.y, oy.x), size, lod) + sy.y * heightTap(i + vec2(odx.y, oy.y), size, lod));
+  float hy = ty.x * (sx.x * heightTap(i + vec2(ox.x, ody.x), size, lod) + sx.y * heightTap(i + vec2(ox.y, ody.x), size, lod))
+           + ty.y * (sx.x * heightTap(i + vec2(ox.x, ody.y), size, lod) + sx.y * heightTap(i + vec2(ox.y, ody.y), size, lod));
+  return vec2(hx, hy);
 }
 #endif
 
@@ -1283,7 +1331,7 @@ void main() {
   ocean = tex.a;
 #endif
   float sharp = 0.0;
-#ifdef EARTH_DETAIL
+#ifdef SURFACE_DETAIL
   {
     vec2 ll = vec2(-atan(o.z, o.x), asin(clamp(o.y, -1.0, 1.0))) * (180.0 / PI);
     vec2 llx = dFdx(ll);
@@ -1312,14 +1360,35 @@ void main() {
   #define HEIGHT_TEX uColorMap
   #define HEIGHT_OF(t) (t).a
 #endif
+  float cosLat = max(sqrt(max(1.0 - o.y * o.y, 0.0)), 0.05);
+#ifdef HEIGHT_MAP
+  {
+    // The level whose texels match the pixel; two levels blended, so moving in or out never pops
+    vec2 hSize = vec2(textureSize(uHeightMap, 0));
+    vec2 fu = vec2(dFdx(uv.x), dFdy(uv.x));
+    fu = fract(fu + 0.5) - 0.5;   // across the seam
+    float foot = max(length(fu) * hSize.x, length(vec2(dFdx(uv.y), dFdy(uv.y))) * hSize.y);
+    float lod = clamp(log2(max(foot, 1e-4)), 0.0, 7.0);
+    float l0 = floor(lod);
+    vec2 g = heightSlope(uv, l0);
+    float k = lod - l0;
+    if (k > 0.01) g = mix(g, heightSlope(uv, l0 + 1.0) * 0.5, k);   // per texel of level l0
+    float texelE = 2.0 * PI * uRadius * cosLat / hSize.x * exp2(l0);
+    float texelN = PI * uRadius / hSize.y * exp2(l0);
+    // where the sharp tiles are in, their own shading carries the craters: the coarse relief only underlines it
+    float keep = 1.0 - 0.7 * sharp;
+    slopeE = g.x * uHeightScale / texelE * keep;
+    slopeN = g.y * uHeightScale / texelN * keep;
+  }
+#else
   vec2 texSize = vec2(textureSize(HEIGHT_TEX, 0));
   vec2 du = vec2(1.0 / texSize.x, 0.0);
   vec2 dv = vec2(0.0, 1.0 / texSize.y);
-  float cosLat = max(sqrt(max(1.0 - o.y * o.y, 0.0)), 0.05);
   slopeE = (HEIGHT_OF(texture2D(HEIGHT_TEX, uv + du)) - HEIGHT_OF(texture2D(HEIGHT_TEX, uv - du))) * uBump
          / (2.0 * uRadius * cosLat * 2.0 * PI / texSize.x);
   slopeN = (HEIGHT_OF(texture2D(HEIGHT_TEX, uv + dv)) - HEIGHT_OF(texture2D(HEIGHT_TEX, uv - dv))) * uBump
          / (2.0 * uRadius * PI / texSize.y);
+#endif
 #endif
 
   // Close up, fine relief and grain take over where the map runs out of texels
@@ -1375,7 +1444,7 @@ void main() {
 
 #ifdef EARTH
   // Cloud shadows, cast from the cloud deck along the sunlight
-  vec3 shadowDir = normalize(o + uSunDirObj * (uCloudAlt / uRadius) / max(dot(o, uSunDirObj), 0.25));
+  vec3 shadowDir = normalize(o + uSunDirObj * (0.5 * (uCloudAlt + uCloudBase) / uRadius) / max(dot(o, uSunDirObj), 0.25));
   float cloudShadow = texture2D(uAuxMap, sphereUV(rotY(shadowDir, uCloudShift))).g;
   float cloudHere = texture2D(uAuxMap, sphereUV(rotY(o, uCloudShift))).g;
   color *= 1.0 - 0.55 * cloudShadow;
@@ -1427,43 +1496,208 @@ export const CLOUD_FRAGMENT = NOISE_GLSL + BODY_UNIFORMS + ECLIPSE_GLSL + /* gls
 #include <logdepthbuf_pars_fragment>
 #define ATMO_STEPS 6
 uniform sampler2D uAuxMap;
+uniform float uCloudAlt;    // cloud tops at most this high above the ground
+uniform float uCloudBase;   // flat bases this high
+uniform mat3 uCloudInv;     // world orientation -> the cloud layer's own (it turns a little faster than the ground)
 ` + ATMOSPHERE_GLSL + /* glsl */ `
+// Clouds with height. The cover map (how much of the sky is cloud, from satellites) is read as a height field: each
+// column of cloud stands on a flat base and reaches up the higher, the denser the cover: thin edges and broken
+// cloud stay low, thick decks and storm clusters stand tall, highest in the tropics, lower towards the poles. The
+// map is read through a cubic B-spline (its pixels are 10 to 20 km: read plainly, their grid would show as stair
+// steps in the cloud walls), and the tops are lumpy with billows taken from the same map at a ninth of its scale. The view ray is marched through the layer to
+// the first column it runs into, so clouds stand up over the horizon and hide what lies behind them; the light
+// is traced towards the Sun through the same columns, so towers throw long shadows over the deck near the
+// terminator and their far sides lie in shade. Sunlight that grazes the air in front of them is reddened.
+
+float cloudLod = 0.0;
+float tropicTop = 1.0;
+
+vec4 bsplineCloud(float t) {
+  float t2 = t * t;
+  float s = 1.0 - t;
+  return vec4(s * s * s, 4.0 - 6.0 * t2 + 3.0 * t2 * t, 1.0 + 3.0 * t + 3.0 * t2 - 3.0 * t2 * t, t2 * t) / 6.0;
+}
+// Cover (x), smooth, and the billows (y)
+vec2 coverAt(vec3 d) {
+  vec2 uv = vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5, asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5);
+  float lod = floor(cloudLod);
+  vec2 size = vec2(textureSize(uAuxMap, int(lod)));
+  vec2 p = uv * size - 0.5;
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  vec4 wx = bsplineCloud(f.x);
+  vec4 wy = bsplineCloud(f.y);
+  vec2 sx = vec2(wx.x + wx.y, wx.z + wx.w);
+  vec2 sy = vec2(wy.x + wy.y, wy.z + wy.w);
+  vec2 ox = vec2(-0.5 + wx.y / sx.x, 1.5 + wx.w / sx.y);
+  vec2 oy = vec2(-0.5 + wy.y / sy.x, 1.5 + wy.w / sy.y);
+  float c = sy.x * (sx.x * textureLod(uAuxMap, (i + vec2(ox.x, oy.x)) / size, lod).g + sx.y * textureLod(uAuxMap, (i + vec2(ox.y, oy.x)) / size, lod).g)
+          + sy.y * (sx.x * textureLod(uAuxMap, (i + vec2(ox.x, oy.y)) / size, lod).g + sx.y * textureLod(uAuxMap, (i + vec2(ox.y, oy.y)) / size, lod).g);
+  float b = textureLod(uAuxMap, uv * vec2(9.0, 6.0) + vec2(0.37, 0.11), cloudLod).g;
+  return vec2(c, b);
+}
+// How high a column reaches, as a share of the layer
+float columnTop(vec2 c) {
+  float h = pow(smoothstep(0.05, 1.0, c.x), 1.5) * (0.25 + 0.55 * tropicTop);
+  return h * (0.86 + 0.28 * c.y);
+}
+// Light from the Sun through the air down to p (grazing light at the terminator turns orange)
+vec3 sunThrough(vec3 p, vec3 L) {
+  float tl = raySphere(p, L, uAtmoTop).y;
+  float dsl = max(tl, 0.0) / 4.0;
+  float lR = 0.0;
+  float lM = 0.0;
+  for (int j = 0; j < 4; j++) {
+    float hq = max(length(p + L * ((float(j) + 0.5) * dsl)) - uRadius, 0.0);
+    lR += exp(-hq / uHR) * dsl;
+    lM += exp(-hq / uHM) * dsl;
+  }
+  return exp(-(uBetaR * lR + MIE_EXT * lM));
+}
+
 void main() {
-  vec3 n = normalize(vRel);
-  vec3 o = normalize(vObj);
-  vec3 toCam = uCamLocal - vRel;
-  float camDist = length(toCam);
+  // Everything that needs screen derivatives first, before any fragment drops out
+  float footprint = max(length(dFdx(vRel)), length(dFdy(vRel)));
   float octaves = detailOctaves(vRel, uDetailFreq * 0.6);
+  vec3 ro = uCamLocal;
+  vec3 rd = normalize(vRel - uCamLocal);
+  float Rb = uRadius + uCloudBase;
+  float Rt = uRadius + uCloudAlt;
+  float depth = Rt - Rb;
+  vec2 tt = raySphere(ro, rd, Rt);
+  float t0 = max(tt.x, 0.0);
+  float t1 = tt.y;
+  vec2 tb = raySphere(ro, rd, Rb);
+  if (dot(ro, ro) < Rb * Rb) t0 = max(t0, tb.y);          // from below the bases: up into the layer
+  else if (tb.x > 0.0 && tb.x < tb.y) t1 = min(t1, tb.x);  // down to the bases
+  if (t1 <= t0) discard;
+
+  // The map's level for this pixel's footprint, and the latitude's tower height
+  float texel = 2.0 * PI * uRadius / float(textureSize(uAuxMap, 0).x);
+  cloudLod = clamp(log2(max(footprint / texel, 1e-3)), 0.0, 8.0);
+  vec3 c0 = uCloudInv * normalize(ro + rd * t0);
+  tropicTop = 1.0 - smoothstep(0.2, 0.55, abs(c0.y));
+
+  // March to the first column the ray runs into: more steps the longer the path through the layer
+  float path = t1 - t0;
+  int steps = int(clamp(path / depth * 3.0, 6.0, 40.0));
+  float dt = path / float(steps);
+  float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  float tPrev = t0;
+  float tHit = -1.0;
+  for (int i = 0; i <= 40; i++) {
+    if (i > steps) break;
+    // jittered in between (no banding), but the last sample right on the bases, where every column starts
+    float t = i == steps ? t1 : min(t0 + (float(i) + (i == 0 ? 0.0 : jitter - 0.5)) * dt, t1);
+    vec3 p = ro + rd * t;
+    float r = length(p);
+    float h = (r - Rb) / depth;
+    if (h <= columnTop(coverAt(uCloudInv * (p / r)))) {
+      tHit = t;
+      break;
+    }
+    tPrev = t;
+  }
+  if (tHit < 0.0) discard;
+  // Narrow it down between the last step outside and the first inside
+  float ta = tPrev;
+  float tb2 = tHit;
+  for (int i = 0; i < 5; i++) {
+    float tm = 0.5 * (ta + tb2);
+    vec3 p = ro + rd * tm;
+    float r = length(p);
+    if ((r - Rb) / depth <= columnTop(coverAt(uCloudInv * (p / r)))) tb2 = tm;
+    else ta = tm;
+  }
+  tHit = tb2;
+  vec3 P = ro + rd * tHit;
+  float rP = length(P);
+  vec3 up = P / rP;
+  vec3 o = uCloudInv * up;
+
   float detail = clamp(octaves, 0.0, 1.0);
+  vec3 oc = o;
 #ifdef CLOUD_WARP
-  // Close up, the cloud map's pixels (about 20 km) would show as soft squares and stair steps: the lookup is bent
+  // Close up, the cloud map's pixels (about 10 km) would show as soft squares and stair steps: the lookup is bent
   // by a little turbulence about one pixel wide, so the edges fray into curls instead
   float warpOn = clamp(octaves - 0.5, 0.0, 1.0);
   if (warpOn > 0.0) {
     vec3 wp = o * 110.0;
     vec3 warp = vec3(fbm(wp, 3), fbm(wp + vec3(19.3, 7.1, 3.7), 3), fbm(wp + vec3(5.9, 37.1, 11.3), 3));
-    o = normalize(o + warp * 0.0045 * warpOn);
+    oc = normalize(o + warp * 0.0045 * warpOn);
   }
-  float cover = texture2D(uAuxMap, sphereUV(o)).g;
-  cover = mix(cover, smoothstep(0.04, 0.8, cover), warpOn);
-#else
-  float cover = texture2D(uAuxMap, sphereUV(o)).g;
 #endif
+  float cover = coverAt(oc).x;
+#ifdef CLOUD_WARP
+  cover = mix(cover, smoothstep(0.04, 0.8, cover), warpOn);
+#endif
+  float dn = 0.0;
   if (octaves > 0.0) {
-    float dn = fbm(o * uRadius * uDetailFreq * 0.6, int(ceil(octaves)));
+    dn = fbm(o * uRadius * uDetailFreq * 0.6, int(ceil(octaves)));
     cover = clamp(cover + dn * detail * cover * (1.0 - cover) * 1.8, 0.0, 1.0);
   }
-  if (cover < 0.01) discard;
+  // thin cloud stays see-through, as on the photographs
+  float alpha = pow(cover, 0.85);
+  if (alpha < 0.01) discard;
+
+  // The shape of the tops: slopes of the height field round the hit, plus billows close up
+  vec3 eastW = normalize(cross(vec3(0.0, 1.0, 0.0), up) + vec3(1e-6, 0.0, 0.0));
+  vec3 northW = cross(up, eastW);
+  float e = texel * exp2(cloudLod) * 1.5;
+  float hE = columnTop(coverAt(uCloudInv * normalize(P + eastW * e)));
+  float hW = columnTop(coverAt(uCloudInv * normalize(P - eastW * e)));
+  float hN = columnTop(coverAt(uCloudInv * normalize(P + northW * e)));
+  float hS = columnTop(coverAt(uCloudInv * normalize(P - northW * e)));
+  vec2 slope = vec2(hE - hW, hN - hS) * depth / (2.0 * e);
+  slope = clamp(slope, vec2(-1.5), vec2(1.5));
+  vec3 N = normalize(up - eastW * slope.x - northW * slope.y);
+  if (octaves > 0.0) {
+    float b = 0.35 * detail;
+    float bE = fbm((o + uCloudInv * eastW * 0.0004) * uRadius * uDetailFreq * 0.6, int(ceil(octaves)));
+    float bN = fbm((o + uCloudInv * northW * 0.0004) * uRadius * uDetailFreq * 0.6, int(ceil(octaves)));
+    N = normalize(N - (eastW * (bE - dn) + northW * (bN - dn)) * b * 6.0);
+  }
+
   vec3 L = uSunDir;
-  float geo = dot(n, L);
-  // Cloud tops stay lit a little past the ground's terminator
-  float lit = clamp((geo + 0.12) / 1.12, 0.0, 1.0) * smoothstep(-0.12, 0.04, geo);
-  vec3 color = vec3(0.92, 0.93, 0.95) * uLight * lit * (0.8 + 0.2 * cover) * eclipse(vRel, L) + vec3(0.004);
+  float geo = dot(up, L);
+  // The Sun sets later up at the cloud tops than down on the ground
+  float hAbs = max(rP - uRadius, 0.0);
+  float dip = -sqrt(2.0 * hAbs / uRadius);
+  float sunUp = smoothstep(dip - 0.015, dip + 0.03, geo);
+
+  // Shadows of other columns, traced towards the Sun in growing steps
+  float shadow = 1.0;
+  if (sunUp > 0.0) {
+    float occ = 0.0;
+    float sd = depth * 0.6;
+    float st = sd * 0.5;
+    for (int j = 0; j < 6; j++) {
+      vec3 q = P + L * st + up * depth * 0.02;
+      float rq = length(q);
+      float hq = (rq - Rb) / depth;
+      if (hq > 1.0) break;
+      vec2 cq = coverAt(uCloudInv * (q / rq));
+      if (hq <= columnTop(cq)) occ += pow(cq.x, 0.85) * (1.0 + 0.5 * float(j));
+      sd *= 1.8;
+      st += sd;
+    }
+    shadow = exp(-occ * 0.9);
+  }
+  // Clouds scatter light many times over: even a side turned from the Sun glows, only less
+  float direct = 0.4 + 0.6 * clamp((dot(N, L) + 0.2) / 1.2, 0.0, 1.0);
+  vec3 sun = vec3(1.0, 0.97, 0.93) * uLight * sunThrough(P, L) * eclipse(P, L) * sunUp;
+  // Skylight from above (blue, gone once the Sun is down) and light bounced up from the deck below
+  float day = smoothstep(-0.15, 0.25, geo);
+  vec3 sky = uLight * day * (vec3(0.07, 0.10, 0.17) * (0.6 + 0.4 * dot(N, up)) + vec3(0.05) * (1.0 - 0.5 * dot(N, up)));
+  // thin cloud lets more light through and looks less solid in its shading
+  vec3 white = vec3(0.92, 0.93, 0.95) * (0.8 + 0.16 * cover) * (0.94 + 0.08 * coverAt(o).y);
+  vec3 color = white * (sun * direct * mix(1.0, shadow, 0.85) + sky) + vec3(0.004);
+
   vec3 inscatter;
   vec3 transmit;
-  atmosphere(uCamLocal, -toCam / camDist, camDist, L, uRadius, inscatter, transmit);
+  atmosphere(ro, rd, tHit, L, uRadius, inscatter, transmit);
   color = color * transmit + inscatter;
-  gl_FragColor = vec4(color, cover * 0.96);
+  gl_FragColor = vec4(color, alpha * 0.97);
   #include <logdepthbuf_fragment>
 }
 `;
@@ -1500,6 +1734,46 @@ vec3 limbRing(vec3 ro, vec3 rd, vec3 sunDir) {
   return vec3(1.25 * RING_GAIN) * exp(-tau) * reach * lens; // 1.25: the Sun disc's own HDR brightness (planets.js)
 }
 
+#ifdef AIRGLOW
+// Airglow (Earth): high up, oxygen atoms that the Sun split by day give the energy back as a faint green glow, all
+// night long. Seen from above only edge-on, as a thin band hovering over the night-side horizon, as on the
+// astronauts' night photographs. The layer is set as a share of the air shell, at about the true 100 km.
+// The ray's column through a thin layer: a grazing path near its lowest point, h(s) = hmin + s² / 2R, summed over
+// both sides of the tangent point in front of the eye.
+#define GLOW_H 0.4       // height of the layer, share of the air shell
+#define GLOW_W 0.022     // its half width, the same
+#define GLOW_GAIN 0.0006
+vec3 airglow(vec3 ro, vec3 rd, vec3 sunDir) {
+  float shell = uAtmoTop - uRadius;
+  float hA = shell * GLOW_H;
+  float w = shell * GLOW_W;
+  float tc = -dot(ro, rd);
+  vec3 pc = ro + rd * tc;               // the lowest point of the whole line, ahead or behind
+  float hmin = length(pc) - uRadius;
+  if (hmin > hA + 3.0 * w) return vec3(0.0);
+  float R = uRadius + hmin;
+  float col = 0.0;
+  // s along the ray from its lowest point; the eye sits at s = -tc
+  for (int side = 0; side < 2; side++) {
+    float sgn = side == 0 ? -1.0 : 1.0;
+    float sLo = sqrt(max(0.0, 2.0 * R * (hA - 3.0 * w - hmin)));
+    float sHi = sqrt(max(0.0, 2.0 * R * (hA + 3.0 * w - hmin)));
+    float ds = (sHi - sLo) / 8.0;
+    for (int i = 0; i < 8; i++) {
+      float sAbs = sLo + (float(i) + 0.5) * ds;
+      float sv = sgn * sAbs;
+      if (sv < -tc) continue;            // behind the eye
+      float h = hmin + sAbs * sAbs / (2.0 * R);
+      float x = (h - hA) / w;
+      col += exp(-x * x) * ds;
+    }
+  }
+  // Only on the night side: by day the sky drowns it
+  float night = smoothstep(0.08, -0.12, dot(normalize(pc), sunDir));
+  return vec3(0.5, 1.0, 0.38) * GLOW_GAIN * col / w * night;
+}
+#endif
+
 void main() {
   vec3 rd = normalize(vRel - uCamLocal);
   // Slightly inside the true sphere, so the sky also fills the sliver between the polygon horizon and the exact one
@@ -1508,6 +1782,9 @@ void main() {
   vec3 transmit;
   atmosphere(uCamLocal, rd, 1e9, uSunDir, uRadius, inscatter, transmit);
   inscatter += limbRing(uCamLocal, rd, uSunDir);
+#ifdef AIRGLOW
+  inscatter += airglow(uCamLocal, rd, uSunDir);
+#endif
   gl_FragColor = vec4(inscatter, 1.0 - dot(transmit, vec3(1.0 / 3.0)));
   #include <logdepthbuf_fragment>
 }

@@ -89,8 +89,9 @@ export const PLANET_DATA = [
     bump: 3,
     texWidth: 4096,
     auxMap: 4096, // city lights and clouds: fine enough for villages and highways
-    clouds: { altitude: 0.006 },
-    atmosphere: { thickness: 0.04, hR: 0.11, hM: 0.022, tauR: [0.055, 0.13, 0.32], tauM: 0.012, g: 0.76, sunE: 4.5, ground: 0.3, ozone: [0.012, 0.034, 0.0015] },
+    // cloud bases about 2 km up, the highest tops about 14 km (thunderheads in the tropics)
+    clouds: { altitude: 0.0022, base: 0.0003 },
+    atmosphere: { thickness: 0.04, hR: 0.11, hM: 0.022, tauR: [0.055, 0.13, 0.32], tauM: 0.012, g: 0.76, sunE: 4.5, ground: 0.3, ozone: [0.012, 0.034, 0.0015], airglow: true },
     details: {
       mass: '5.972 × 10²⁴ kg',
       temp: '-88 °C bis 58 °C',
