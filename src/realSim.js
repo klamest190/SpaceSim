@@ -66,6 +66,7 @@ const L2R = LOCAL_M / 1000 / KM;         // ship-world units -> units here
 // The Sun's glare in the eye, kept to a third of the career's: a small bright disc with a soft halo, never a
 // starburst over half the screen
 const GLARE_KEEP = 0.3;
+const GLOW_SPACE = 0.6;                  // the dazzle right round the disc: without haze a little tighter than on the ground
 const ARRIVE_SUN_ANGLE = 40 * DEG;       // a flight ends this far round from the line to the Sun: a lit gibbous
 const AIM_CONE = 10 * DEG;
 const RECENTER = 20000;
@@ -1679,7 +1680,16 @@ export class RealSim {
     const g = this.game;
     const glare = g.glare;
     glare.update(this);
-    glare.pass.uniforms.uStrength.value *= GLARE_KEEP * this.lander.glareScale() * this.flight.glare;
+    const u = glare.pass.uniforms;
+    const f = this.flight;
+    const left = this.lander.glareScale() * f.glare;
+    // down in the air the disc is dimmer and redder, but no less the Sun
+    const { x, y, z } = f.beam;
+    const top = Math.max(x, y, z, 1e-3);
+    u.uRef.value = Math.max(0.75, u.uRef.value * THREE.MathUtils.lerp(1, 0.2126 * x + 0.7152 * y + 0.0722 * z, f.share));
+    u.uTint.value.set(1, 0.96 * THREE.MathUtils.lerp(1, y / top, f.share), 0.9 * THREE.MathUtils.lerp(1, z / top, f.share));
+    u.uGlow.value = u.uStrength.value * left * THREE.MathUtils.lerp(GLOW_SPACE, 1, f.share);
+    u.uStrength.value *= GLARE_KEEP * left;
     const seated = g.simRunning && g.ship.cameraMode === 'cockpit' && !g.onFoot.active && !(g.photo && g.photo.active);
     glare.pass.uniforms.uDirt.value = seated ? 1 : 0;
   }

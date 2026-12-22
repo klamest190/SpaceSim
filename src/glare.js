@@ -22,6 +22,8 @@ const GLARE_SHADER = {
     uRef: { value: SUN_HDR_FAR },  // what the disc's brightness counts as "full Sun"
     uStrength: { value: 1 },
     uDirt: { value: 0 },           // 1 behind the canopy
+    uGlow: { value: 0 },           // the dazzle round a Sun of true size (realistic mode)
+    uTint: { value: new THREE.Vector3(1, 0.96, 0.9) },   // its colour, as the air lets it through
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -40,6 +42,8 @@ const GLARE_SHADER = {
     uniform float uRef;
     uniform float uStrength;
     uniform float uDirt;
+    uniform float uGlow;
+    uniform vec3 uTint;
     varying vec2 vUv;
 
     float hash12(vec2 p) {
@@ -80,14 +84,15 @@ const GLARE_SHADER = {
     void main() {
       vec4 base = texture2D(tDiffuse, vUv);
       if (uFront <= 0.0 || uStrength <= 0.0) { gl_FragColor = base; return; }
-      float S = sunSeen() * uFront * uStrength;
+      float seen = sunSeen();
+      float S = seen * uFront * uStrength;
       if (S <= 0.001) { gl_FragColor = base; return; }
 
       vec2 d = (vUv - uSunUv) * vec2(uAspect, 1.0);
       float r = length(d);
       float e = max(r - uSunRad, 0.0); // from the disc's edge: the Sun is large in this game's sky
       float a = atan(d.y, d.x);
-      vec3 sunCol = vec3(1.0, 0.96, 0.9);
+      vec3 sunCol = uTint;
 
       // Veiling glare: a tight bright core round the disc, a wide faint skirt
       float core = 1.0 / (1.0 + pow(e / 0.012, 2.0));
@@ -104,6 +109,15 @@ const GLARE_SHADER = {
       glare += sunCol * 0.0015;
 
       vec3 col = base.rgb + glare * S;
+
+      // The true Sun is half a degree wide, but nobody sees it so: it is far too bright, and the eye and the haze
+      // before it spread it into a white blaze a few degrees across that hides the disc
+      if (uGlow > 0.0) {
+        float blaze = 1.0 / (1.0 + pow(e / 0.016, 2.0));
+        float wide = 1.0 / (1.0 + pow(e / 0.075, 2.0));
+        // white in the middle whatever the air does to its colour, as anything that dazzles
+        col += (mix(sunCol, vec3(1.0, 0.98, 0.94), min(blaze * 1.6, 1.0)) * blaze * 1.5 + sunCol * wide * wide * 0.3) * uGlow * seen * uFront;
+      }
 
       if (uDirt > 0.0) {
         vec2 q = vUv * vec2(uAspect, 1.0);
