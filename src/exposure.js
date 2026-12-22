@@ -76,6 +76,6 @@ export class EyeAdaptation {
     solarSystem.setSkyGain(this.gain);
     // A touch more exposure with dark-adapted eyes, a touch less when dazzled
     const adapted = (this.gain - DAZZLED_GAIN) / (DARK_GAIN - DAZZLED_GAIN);
-    game.renderer.toneMappingExposure = BASE_EXPOSURE * THREE.MathUtils.lerp(0.94, 1.1, adapted);
+    game.renderer.toneMappingExposure = BASE_EXPOSURE * THREE.MathUtils.lerp(0.94, 1.1, adapted) * (game.flight ? game.flight.exposure : 1);
   }
 }

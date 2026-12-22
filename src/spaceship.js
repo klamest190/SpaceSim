@@ -32,6 +32,11 @@ const BOOST_SPEED = 3.75;
 const RETRO_SHARE = 0.6;   // braking and reverse: the nose thrusters
 const RCS_SHARE = 0.5;     // sideways and up / down: the manoeuvring jets
 const BOOST_THRUST = 4;    // the afterburner pushes this many times harder than the main engine
+// In the realistic mode the ship's speed is multiplied by the cruise drive (a fifth of the height per second): the
+// full afterburner on top of that was a leap of most of the way to the next body within a second. There it builds up
+// gently to a bit less than twice the cruising speed.
+const REAL_BOOST_SPEED = 1.8;
+const REAL_BOOST_THRUST = 0.6;
 const ROLL_RATE = 1.8;     // radians per second
 const ROLL_ACCEL = 7;      // radians per second², what the roll jets can do
 const LIMITER_MARGIN = 1.05; // with the stabilizer off the speed limiter only brakes above this share of the limit
@@ -621,7 +626,7 @@ export class Spaceship {
   }
 
   updateBoost(delta) {
-    const wants = controls.keys.boost && !this.dockingMode && !this.autopilotActive && !this.isWarping && this.boost > 1 && !this.game.heat.overheated;
+    const wants = controls.keys.boost && !this.dockingMode && !this.autopilotActive && !this.isWarping && this.boost > 1;
     this.boosting = wants && (this.boost > 12 || this.boosting);
     if (this.boosting) this.boost = Math.max(0, this.boost - BOOST_DRAIN * delta);
     else this.boost = Math.min(100, this.boost + BOOST_RECHARGE * delta * this.powerMult('a'));
@@ -1124,12 +1129,21 @@ export class Spaceship {
     this.mesh.position.copy(this.position);
   }
 
+  // The realistic mode flies on its cruise drive (not in free fall, where the engines push at orbital strength)
+  onCruiseDrive() {
+    return this.game.realMode && !this.orbitalThrust;
+  }
+
+  boostSpeed() {
+    return this.onCruiseDrive() ? REAL_BOOST_SPEED : BOOST_SPEED;
+  }
+
   // What each thruster group can push, in units/s²
   thrusterPower() {
     const ps = this.game && this.game.shipSystems;
     const engine = this.acceleration * (0.45 + 0.55 * this.systems.engine) * (ps ? ps.thrustMult() : 1) * (this.orbitalThrust || 1);
     return {
-      main: engine * (this.boosting ? BOOST_THRUST : 1),
+      main: engine * (this.boosting ? (this.onCruiseDrive() ? REAL_BOOST_THRUST : BOOST_THRUST) : 1),
       retro: engine * RETRO_SHARE,
       rcs: engine * RCS_SHARE,
     };
@@ -1137,7 +1151,7 @@ export class Spaceship {
 
   // The stabilizer's speed limiter (stabilizer off): above this the computer brakes on its own
   limiterSpeed() {
-    return this.speedLimit() * (this.boosting ? BOOST_SPEED : 1) * LIMITER_MARGIN;
+    return this.speedLimit() * (this.boosting ? this.boostSpeed() : 1) * LIMITER_MARGIN;
   }
 
   // Thrust for this frame. Every change of velocity goes through an engine with a limit; nothing glides into place.
@@ -1158,7 +1172,7 @@ export class Spaceship {
 
     // In free fall (realistic mode, true gravity) the stabilizer holds no speed: the orbit is the ship's rest
     if (this.flightAssist && (!this.orbitalThrust || this.frameOverride)) {
-      const targetSpeed = this.boosting ? limit * BOOST_SPEED : this.throttle * limit;
+      const targetSpeed = this.boosting ? limit * this.boostSpeed() : this.throttle * limit;
       // Wanted velocity relative to the local planet, plus the fading push of a station departure
       const want = _e.copy(fwd).multiplyScalar(targetSpeed).addScaledVector(right, strafe * limit * 0.4).addScaledVector(up, lift * limit * 0.4);
       if (this.departureTime > 0) want.addScaledVector(this.departureVelocity, this.departureTime / DEPARTURE_TIME);

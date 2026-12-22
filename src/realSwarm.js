@@ -210,7 +210,7 @@ export class RealSwarm {
     u.uEarth.value.copy(earth).sub(cam);
     u.uEarthR.value = sim.earth.radius;
     u.uSunDir.value.copy(earth).negate().normalize();
-    u.uGain.value = THREE.MathUtils.clamp(sim.skyAdapt || 1, 0.45, 1.3);
+    u.uGain.value = THREE.MathUtils.clamp(sim.skyAdapt || 1, 0.45, 1.3) * sim.skyThrough;
     const days = sim.days;
     const k = 1 / this.km;
     // Earth's centre from the camera, in km (doubles), so the points stay exact close up

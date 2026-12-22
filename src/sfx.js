@@ -379,6 +379,21 @@ class SFX {
     this.tone(t, 'sine', 140 + Math.random() * 30, 60, 0.07, 0.05 * l, { pan, reverb: 0.02 });
   }
 
+  // The boost pack of the suit: the kick of the valves, then the jet in short overlapping breaths
+  packKick() {
+    if (!this.ready) return;
+    const t = a.now;
+    this.tone(t, 'sine', 120, 46, 0.22, 0.2, { reverb: 0.05 });
+    this.burst(t, 'white', 'bandpass', 1500, 0.7, 0.22, 0.09, { freqTo: 700, reverb: 0.05, attack: 0.005 });
+  }
+
+  packJet() {
+    if (!this.ready) return;
+    const t = a.now;
+    this.burst(t, 'pink', 'bandpass', 760 + Math.random() * 120, 0.6, 0.2, 0.07, { reverb: 0.03, attack: 0.05 });
+    this.burst(t, 'brown', 'lowpass', 260, 0.7, 0.2, 0.09, { reverb: 0.02, attack: 0.05 });
+  }
+
   dockClamp() {
     if (!this.ready) return;
     const t = a.now;

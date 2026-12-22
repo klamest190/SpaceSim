@@ -4,9 +4,9 @@ import { difficultyOf } from './difficulty';
 import { GOODS } from './world';
 
 // Waste heat. In vacuum a ship can only get rid of heat by glowing it away through its radiators, so everything
-// that makes heat counts: sunlight (far stronger close to the Sun), the afterburner, the guns, the plasma of an
-// atmospheric entry, a solar storm. The radiators work best in a planet's shadow. Past the red line the guns and
-// the afterburner cut out and the hull starts to cook; a ton of ice from the hold, boiled off through the
+// that makes heat counts: sunlight (far stronger close to the Sun), the guns, the plasma of an atmospheric entry, a
+// solar storm. (Not the afterburner: its hydrogen carries the heat away with it.) The radiators work best in a
+// planet's shadow. Past the red line the guns cut out and the hull starts to cook; a ton of ice from the hold, boiled off through the
 // radiators, buys time (L).
 //
 // heat: 0 cold, about 0.15 idling near Earth, 1 the red line.
@@ -14,13 +14,12 @@ import { GOODS } from './world';
 const COOLING = 0.09;          // share of the heat radiated away per second, in full sunlight
 const SHADOW_BONUS = 0.9;      // the radiators shed this much more with the Sun out of sight
 const SUN_AT_EARTH = 0.014;    // heating by sunlight at Earth's distance
-const BOOST_HEAT = 0.08;       // per second of afterburner: a full 8 s burn from idle stops short of the warning
 const LASER_HEAT = 0.002;      // per unit of gun energy fired
 const ENTRY_HEAT = 0.2;        // per second in the thick of an atmospheric entry
 const STORM_HEAT = 0.04;
 const VENUS_GROUND_HEAT = 0.072; // under Venus's clouds it is 460 °C: the radiators barely keep up
 const WARN = 0.75;
-const RECOVER = 0.8;           // guns and afterburner come back below this
+const RECOVER = 0.8;           // the guns come back below this
 const MAX_HEAT = 1.6;
 const VENT_COOLING = 0.42;     // one ton of ice
 const VENT_PAUSE = 1.2;
@@ -86,7 +85,6 @@ export class Thermal {
     this.sources.sun = sun;
     this.sources.entry = entry;
     return sun + entry + ambient
-      + (ship.boosting ? BOOST_HEAT : 0)
       + Math.abs(ship.throttle) * 0.008
       + g.storm.rate * STORM_HEAT;
   }
@@ -112,7 +110,7 @@ export class Thermal {
 
     if (!this.hinted && this.heat > 0.62 && !(g.ui.tutorial && g.ui.tutorial.active)) {
       this.hinted = true;
-      g.comm.say('Bordcomputer: Die Radiatoren laufen heiß. Abwärme kommt von Sonne, Nachbrenner, Lasern und Wiedereintritt. '
+      g.comm.say('Bordcomputer: Die Radiatoren laufen heiß. Abwärme kommt von Sonne, Lasern und Wiedereintritt. '
         + 'Im Schatten eines Planeten kühlst du am schnellsten ab. Im Notfall verdampft L eine Tonne Eis aus dem Frachtraum.',
       { speaker: 'Bordcomputer', faction: 'control', duration: 12000 });
     }
@@ -120,7 +118,7 @@ export class Thermal {
     if (!this.overheated && this.heat >= 1) {
       this.overheated = true;
       sfx.radiationAlarm();
-      g.hud.toast('ÜBERHITZT · Laser und Nachbrenner abgeschaltet', 'bad');
+      g.hud.toast('ÜBERHITZT · Laser abgeschaltet', 'bad');
     } else if (this.overheated && this.heat < RECOVER) {
       this.overheated = false;
       g.hud.toast('Temperatur wieder im Rahmen', 'info');

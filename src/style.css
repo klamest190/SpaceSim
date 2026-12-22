@@ -3843,6 +3843,10 @@ body.eva .walk-hud, body.eva #rs-hud { display: none !important; }
   letter-spacing: 0.06em; color: #9dffc4; text-shadow: 0 0 6px rgba(80, 255, 150, 0.45);
   padding: 2px 10px; background: rgba(0, 12, 6, 0.4);
 }
+/* What the boost pack has left: a line under the sight, gone when it is full */
+.eva-pack { position: absolute; left: 50%; top: calc(50% + 34px); width: 84px; height: 3px; margin-left: -42px; background: rgba(0, 12, 6, 0.45); opacity: 0; transition: opacity 0.35s; }
+.eva-pack.on { opacity: 0.85; }
+.eva-pack i { display: block; height: 100%; background: #ffb000; transform-origin: 50% 50%; }
 .eva-info b { color: #ffb000; font-weight: normal; }
 .eva-info .warn { color: #ffb000; }
 .eva-mark {
@@ -4965,3 +4969,36 @@ body.real-mode .target-keys-hint .career-only { display: none; }
 }
 
 body.clean-view .hyper-veil { display: none; }
+
+/* Travel on the Earth (J): the list of places, and names over the sights while flying low */
+.tour {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 40;
+  width: min(430px, 92vw); max-height: 76vh; display: flex; flex-direction: column; padding: 12px 14px;
+  font-family: var(--font-screen); font-size: 1.2rem; color: var(--phosphor);
+  background: rgba(3, 10, 6, 0.93); border: 1px solid var(--phosphor-dim); box-shadow: 0 0 0 4px #14150f, 0 0 0 6px #3b3a30, 0 18px 60px rgba(0, 0, 0, 0.7);
+}
+.tour.hidden { display: none; }
+.tour-head { font-size: 1.45rem; letter-spacing: 0.08em; color: var(--amber); }
+.tour-find {
+  margin: 8px 0; padding: 5px 9px; font: inherit; color: var(--phosphor);
+  background: #020704; border: 1px solid var(--phosphor-faint); outline: none;
+}
+.tour-find:focus { border-color: var(--phosphor); }
+.tour-find::placeholder { color: var(--phosphor-dim); }
+.tour-list { overflow-y: auto; flex: 1; scrollbar-color: var(--phosphor-dim) transparent; }
+.tour-kind { margin: 10px 0 3px; font-size: 1rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--phosphor-dim); }
+.tour-item {
+  display: flex; justify-content: space-between; width: 100%; padding: 3px 9px; font: inherit; text-align: left;
+  color: inherit; background: none; border: 0; border-left: 3px solid transparent; cursor: pointer;
+}
+.tour-item span { color: var(--phosphor-dim); }
+.tour-item span.day { color: var(--amber); }
+.tour-item:hover, .tour-item.on { background: rgba(92, 255, 122, 0.13); border-left-color: var(--amber); }
+.tour-foot { margin-top: 8px; font-size: 1rem; color: var(--phosphor-dim); }
+.tour-labels { position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
+.tour-label {
+  position: absolute; left: 0; top: 0; padding: 0 7px 1px; white-space: nowrap; font-family: var(--font-screen); font-size: 1.1rem;
+  color: #f2efe2; text-shadow: 0 0 4px #000, 0 1px 2px #000; border-bottom: 1px solid rgba(242, 239, 226, 0.55);
+}
+.tour-label span { margin-left: 7px; color: var(--amber); }
+.tour-label.hidden { display: none; }

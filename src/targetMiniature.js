@@ -174,7 +174,17 @@ export class TargetMiniature {
       u.uSunE.value = Math.max(sunE, p.baseSunE * MIN_LIGHT);
     }
     b.updateView(cam);
+    // The Earth from close by is drawn in pieces (earthTerrain.js): here the whole globe with its shell of clouds
+    const near = p === sim.earth;
+    const was = near && [u.uPolarOnly.value, u.uCloudShell.value, b.clouds.visible, sim.terrain.group.visible];
+    if (near) {
+      u.uPolarOnly.value = 0;
+      u.uCloudShell.value = 1;
+      b.clouds.visible = true;
+      sim.terrain.group.visible = false;
+    }
     renderer.render(sim.scene, cam);
+    if (near) [u.uPolarOnly.value, u.uCloudShell.value, b.clouds.visible, sim.terrain.group.visible] = was;
     u.uLight.value = light;
     u.uSunE.value = sunE;
     b.updateView(sim.camera);

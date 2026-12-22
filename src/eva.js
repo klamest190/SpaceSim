@@ -21,11 +21,22 @@ const REACH = 2.6;                 // m: close enough to the outer hatch to clim
 const BELOW = 1.4;                 // m under the hull where you float out, and where H brings you back to
 const HOME_SPEED = 6;              // m/s at most on the way back
 const FADE = 0.45;                 // s to black and back while the hatch cycles
-const PUFFS = 90;
+const PUFFS = 170;
 // On the ground of the Moon or Mars (landing.js): walking and hopping in a sixth or a third of Earth's pull
 const FEET = 1.23;                 // m from the middle of the body down to the soles
 const WALK = 1.4, LOPE = 3.0;      // m/s; running on the Moon is a bounding lope
 const HOP = 2.2;                   // m/s up: a hop of one and a half metres
+// The boost pack on the ground: tap Space to hop, hold it (or press again in the air) and the pack pushes. It carries
+// the weight and lifts a little more, the same everywhere; how high and how long that throws you is up to the
+// gravity: some 20 m on the Moon, 9 on Mars, 5 on the Earth. A burst is short and comes back by itself.
+const PACK_LIFT = 3.4;             // m/s² over the weight
+const PACK_PUSH = 5.5;             // m/s² to the side while it burns
+const PACK_SPEED = 7.5, PACK_FAST = 11;    // m/s along the ground, at most (Shift: fast)
+const PACK_S = 1.5;                // s of push
+const PACK_DELAY = 0.16;           // s Space is held before the pack fires after a hop
+const PACK_BACK = 1.6, PACK_BACK_AIR = 0.16;   // how fast it comes back on the ground, and in the air
+const AIR_STEER = 1.5;             // m/s²: what legs and small nozzles do in the air
+const SOFT = 2.6;                  // m/s: the pack breaks a fall down to this by itself
 // The floor lock behind the pilot seat (landed only): out of the seat, down on the lift, onto the ground, without a cut
 const LIFT_SPEED = 1.1;            // m/s
 const EYE_UP = 1.68;               // m: the eyes over the deck when standing (as in onFoot.js)
@@ -59,6 +70,20 @@ function fmt(x, d = 1) {
 function fmtDist(m) {
   if (m < 1000) return `${Math.round(m)} m`;
   return `${fmt(m / 1000, m < 10000 ? 2 : 1)} km`;
+}
+
+// A soft round puff
+function puffSprite() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.35, 'rgba(255,255,255,0.6)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
 }
 
 // The outer side of the floor hatch on the hull: a dark ring, the lid, a green lamp to find it by
@@ -139,6 +164,13 @@ export class Eva {
     this.vel = new THREE.Vector3();   // m/s in the ship's frame
     this.quat = new THREE.Quaternion();
     this.home = false;
+    this.pack = 1;                     // what the boost pack has left, 0..1
+    this.packAcc = new THREE.Vector3();
+    this.wantDir = new THREE.Vector3();
+    this.held = 0;
+    this.jetTimer = 0;
+    this.jumpWas = this.burning = this.braking = this.flying = this.onHull = false;
+    this.hullY = -Infinity;
     this.surface = false;              // on the Moon's ground instead of floating
     this.yaw = 0;
     this.pitch = 0;
@@ -168,7 +200,7 @@ export class Eva {
     this.puffGeo = new THREE.BufferGeometry();
     this.puffGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PUFFS * 3), 3));
     this.puffGeo.setDrawRange(0, 0);
-    this.puffPoints = new THREE.Points(this.puffGeo, new THREE.PointsMaterial({ color: 0xdfe8ff, size: 0.012, transparent: true, opacity: 0.45, depthWrite: false, sizeAttenuation: true }));
+    this.puffPoints = new THREE.Points(this.puffGeo, new THREE.PointsMaterial({ color: 0xdfe8ff, size: 0.012, transparent: true, opacity: 0.45, depthWrite: false, sizeAttenuation: true, map: puffSprite() }));
     this.puffPoints.frustumCulled = false;
     this.puffPoints.visible = false;
     game.scene.add(this.puffPoints);
@@ -194,10 +226,12 @@ export class Eva {
       <div class="eva-info" id="eva-info"></div>
       <div class="eva-mark" id="eva-mark">LUKE</div>
       <div class="walk-prompt hidden" id="eva-prompt"></div>
+      <div class="eva-pack" id="eva-pack"><i></i></div>
       <div class="walk-hint" id="eva-hint">WASD schieben · Leertaste / Strg hoch, runter · Q / E rollen · Shift stark · X bremsen · H zurück · V Ansicht · F an der Luke: einsteigen</div>`;
     document.getElementById('hud').appendChild(hud);
     this.hud = hud;
     this.infoEl = hud.querySelector('#eva-info');
+    this.packEl = hud.querySelector('#eva-pack');
     this.markEl = hud.querySelector('#eva-mark');
     this.promptEl = hud.querySelector('#eva-prompt');
     this.hintEl = hud.querySelector('#eva-hint');
@@ -285,12 +319,12 @@ export class Eva {
       this.yaw = 0;
       this.pitch = -0.12;
       this.puffPoints.material.color.setHex(ld.dustColor);
-      this.puffPoints.material.size = 0.008;
+      this.puffPoints.material.size = 0.022;
     } else {
       this.pos.copy(this.outer).add(_v.set(0, -BELOW, 0));
       this.vel.set(0, -0.25, 0);
       this.puffPoints.material.color.setHex(0xdfe8ff);
-      this.puffPoints.material.size = 0.012;
+      this.puffPoints.material.size = 0.026;
     }
     // Facing forward along the ship, head towards its belly
     this.quat.identity();
@@ -308,7 +342,7 @@ export class Eva {
     this.fadeTarget = 0;
     this.hud.querySelector('.walk-room').textContent = this.surface ? `EVA · ${g.real.lander.surfaceTitle}` : 'EVA · JETPACK';
     this.hintEl.textContent = this.surface
-      ? 'WASD gehen · Shift laufen · Leertaste hüpfen · V Ansicht · F unter der Luke: einsteigen'
+      ? 'WASD gehen · Shift laufen · Leertaste hüpfen, halten: Boost-Pack · V Ansicht · F unter der Luke: einsteigen'
       : 'WASD schieben · Leertaste / Strg hoch, runter · Q / E rollen · Shift stark · X bremsen · H zurück · V Ansicht · F an der Luke: einsteigen';
     g.hud.toast(this.surface ? g.real.lander.standText : 'Draußen. Das Schiff hält seine Position.', 'info');
   }
@@ -484,6 +518,95 @@ export class Eva {
   }
 
   // On the ground: walk where you look, hop, land in a little cloud of dust that falls straight back
+  // What one can stand on at a place: the ground, the lift plate, a roof or the ship's back, if the feet are above it
+  footing(x, z) {
+    const ld = this.game.real.lander;
+    let y = ld.groundUnderShip(x, z);
+    if (this.via === 'lock' && Math.abs(x - LOCK.x) < LOCK.h && Math.abs(z - LOCK.z) < LOCK.h) y = Math.max(y, this.liftY);
+    const feet = this.pos.y - FEET;
+    const roof = ld.roofUnderShip(x, z);
+    if (roof > y && feet > roof - 0.6) y = roof;
+    if (this.hullY > y && feet > this.hullY - 0.6) y = this.hullY;
+    return y;
+  }
+
+  // The ship's hull near by: its top under the feet, and nothing goes through it
+  touchHull(dt) {
+    this.hullY = -Infinity;
+    const ship = this.game.ship;
+    if (Math.hypot(this.pos.x, this.pos.z) > 22 || (this.vel.y <= 0.5 && !this.air)) {
+      // walking under it or away from it; but someone standing on its back stays there
+      if (!this.onHull) return;
+    }
+    const cast = (dir, far, from = 0) => {
+      _v.copy(this.pos);
+      _v.y += from;
+      _v.multiplyScalar(S).applyQuaternion(ship.quaternion).add(ship.position);
+      this.ray.set(_v, _a.copy(dir).applyQuaternion(ship.quaternion));
+      this.ray.far = far * S;
+      return this.hullHits()[0];
+    };
+    const down = cast(_w.set(0, -1, 0), 14);
+    if (down) this.hullY = this.pos.y - down.distance / S;
+    const sp = this.vel.length();
+    if (sp < 0.05) return;
+    const hit = cast(_w.copy(this.vel).divideScalar(sp), sp * dt + 0.5, 0.2);
+    if (!hit || !hit.face) return;
+    const n = _w.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).applyQuaternion(_inv.copy(ship.quaternion).invert());
+    if (n.dot(this.vel) > 0) n.negate();
+    if (n.y > 0.6) return;                 // the top: landed on, not bounced off
+    const into = this.vel.dot(n);
+    this.vel.addScaledVector(n, -1.1 * into);
+    if (-into > 1.5) sfx.footstep(true, false);
+  }
+
+  // The pack in the air. want: where the walker leans (length 0..1). Returns the push (m/s², for the puffs) or null
+  boostPack(dt, want, onGround, g) {
+    const w = controls.walk;
+    const press = w.jump && !this.jumpWas;
+    this.jumpWas = w.jump;
+    if (onGround) {
+      this.pack = Math.min(1, this.pack + (dt * PACK_BACK) / PACK_S);
+      this.burning = false;
+      this.held = 0;
+      return null;
+    }
+    this.held = w.jump ? this.held + dt : 0;
+    if (press && !onGround) this.held = PACK_DELAY;          // again in the air: at once
+    const was = this.burning;
+    this.burning = this.held >= PACK_DELAY && this.pack > (was ? 0 : 0.08);
+    const acc = this.packAcc.set(0, 0, 0);
+    if (this.burning) {
+      this.pack = Math.max(0, this.pack - dt / PACK_S);
+      // a kick at the start: a fall is caught, a rise goes on
+      if (!was) {
+        this.vel.y = Math.max(this.vel.y, Math.min(this.vel.y + 2.2, 0.8));
+        sfx.packKick();
+      }
+      const top = w.run ? PACK_FAST : PACK_SPEED;
+      acc.copy(want).multiplyScalar(PACK_PUSH);
+      acc.y = g + PACK_LIFT;
+      const flat = Math.hypot(this.vel.x, this.vel.z);
+      this.vel.addScaledVector(acc, dt);
+      const now = Math.hypot(this.vel.x, this.vel.z), max = Math.max(top, flat);
+      if (now > max) { this.vel.x *= max / now; this.vel.z *= max / now; }
+      return acc;
+    }
+    this.pack = Math.min(1, this.pack + (dt * PACK_BACK_AIR) / PACK_S);
+    // Falling hard: just before the ground the pack breaks the fall
+    const h = this.pos.y - FEET - this.footing(this.pos.x, this.pos.z);
+    if (this.vel.y < -SOFT - 0.6 && h > 0) {
+      const need = (this.vel.y * this.vel.y - SOFT * SOFT) / (2 * Math.max(h, 0.05));
+      if (this.braking || need > 9) {
+        this.braking = true;
+        acc.y = Math.min(g + need, g + 60);
+        this.vel.y = Math.min(this.vel.y + acc.y * dt, -SOFT * 0.8);
+        return acc;
+      }
+    } else this.braking = false;
+    return null;
+  }
+
   walkMoon(dt) {
     const ld = this.game.real.lander;
     const w = controls.walk;
@@ -493,31 +616,47 @@ export class Eva {
     this.pitch = THREE.MathUtils.clamp(this.pitch - look.y * sens * (pilotSettings.invertY ? -1 : 1), this.firstPerson ? -0.85 : -1.25, 1.0);
     look.x = look.y = 0;
     this.quat.setFromAxisAngle(Y, this.yaw);
-    // the lift plate, where it waits on the ground, is a step to stand on
-    const onPlate = (x, z) => this.via === 'lock' && Math.abs(x - LOCK.x) < LOCK.h && Math.abs(z - LOCK.z) < LOCK.h;
-    const ground = (x, z) => (onPlate(x, z) ? Math.max(ld.groundUnderShip(x, z), this.liftY) : ld.groundUnderShip(x, z)) + FEET;
-    const onGround = this.pos.y <= ground(this.pos.x, this.pos.z) + 0.03;
+    this.touchHull(dt);
+    const ground = (x, z) => this.footing(x, z) + FEET;
+    const onGround = this.pos.y <= ground(this.pos.x, this.pos.z) + 0.03 && this.vel.y <= 1.2;
     const fwd = (w.fwd ? 1 : 0) - (w.back ? 1 : 0);
     const side = (w.right ? 1 : 0) - (w.left ? 1 : 0);
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     _w.set(-sin * fwd + cos * side, 0, -cos * fwd - sin * side);
     if (_w.lengthSq() > 1) _w.normalize();
     const moving = _w.lengthSq() > 0;
+    const want = this.wantDir.copy(_w);
+    const jump = w.jump && !this.jumpWas;
+    const push = this.boostPack(dt, want, onGround, ld.gravity);
     _w.multiplyScalar(w.run ? LOPE : WALK);
     // Little grip on loose dust: speed comes and goes softly. Between the hops of a stride the legs still steer a
-    // little (not quite physics, but a lope you can play)
-    const grip = 1 - Math.exp(-dt * (onGround ? 5 : 1.6));
-    this.vel.x += (_w.x - this.vel.x) * grip;
-    this.vel.z += (_w.z - this.vel.z) * grip;
+    // little (not quite physics, but a lope you can play). Thrown by the pack, the swing carries on; steering bends it
+    const speed = Math.hypot(this.vel.x, this.vel.z);
+    if (onGround || (!this.flying && speed < LOPE * 1.1)) {
+      const grip = 1 - Math.exp(-dt * (onGround ? (speed > LOPE * 1.2 ? 2.6 : 5) : 1.6));
+      this.vel.x += (_w.x - this.vel.x) * grip;
+      this.vel.z += (_w.z - this.vel.z) * grip;
+    } else if (moving && !push) {
+      this.vel.addScaledVector(want, AIR_STEER * dt);
+      const now = Math.hypot(this.vel.x, this.vel.z), max = Math.max(LOPE, speed);
+      if (now > max) { this.vel.x *= max / now; this.vel.z *= max / now; }
+    }
     if (onGround) {
-      if (w.jump) this.vel.y = HOP;
+      if (jump) this.vel.y = Math.max(HOP, 0.5 * ld.gravity * 0.62);
       else if (moving && w.run) this.vel.y = 1.0;    // the lope: every stride a small hop
       else if (moving) this.vel.y = 0.35;
       else this.vel.y = 0;
     } else {
       this.vel.y -= ld.gravity * dt;
     }
-    this.thrusting = false;
+    this.thrusting = !!push;
+    // walls of houses (Earth): along them, not through
+    const feet = this.pos.y - FEET;
+    const wall = (x, z) => ld.roofUnderShip(x, z) > Math.max(feet + 0.5, ld.groundUnderShip(x, z) + 1.2);
+    if (!wall(this.pos.x, this.pos.z)) {
+      if (wall(this.pos.x + this.vel.x * dt, this.pos.z)) this.vel.x = 0;
+      if (wall(this.pos.x, this.pos.z + this.vel.z * dt)) this.vel.z = 0;
+    }
     this.pos.addScaledVector(this.vel, dt);
     const g = ground(this.pos.x, this.pos.z);
     if (this.pos.y < g) {
@@ -530,7 +669,7 @@ export class Eva {
       this.vel.y = 0;
     }
     // Not into the ship's legs, nor through the boulders (unless hopping over them)
-    const push = (lx, lz, r) => {
+    const shove = (lx, lz, r) => {
       const dx = this.pos.x - lx, dz = this.pos.z - lz;
       const d = Math.hypot(dx, dz);
       if (d < r && d > 1e-4) {
@@ -538,15 +677,29 @@ export class Eva {
         this.pos.z = lz + (dz / d) * r;
       }
     };
-    [[-2.6, -3.2], [2.6, -3.2], [-2.6, 6], [2.6, 6]].forEach(([lx, lz]) => push(lx, lz, 0.75));
+    [[-2.6, -3.2], [2.6, -3.2], [-2.6, 6], [2.6, 6]].forEach(([lx, lz]) => { if (this.pos.y - FEET < -1) shove(lx, lz, 0.75); });
     // the rocks are placed in the ground's frame: the ship stands over its origin
     const above = this.pos.y - FEET - ld.groundUnderShip(this.pos.x, this.pos.z);
     (ld.rockList || []).forEach(([rx, rz, rs]) => {
       if (Math.abs(rx - this.pos.x) > rs + 0.4 || Math.abs(rz - this.pos.z) > rs + 0.4) return;
-      if (above < rs * 0.8) push(rx, rz, rs + 0.3);
+      if (above < rs * 0.8) shove(rx, rz, rs + 0.3);
     });
-    this.air = this.pos.y > ground(this.pos.x, this.pos.z) + 0.05;
-    this.updatePuffs(dt, null);
+    const high = this.pos.y - ground(this.pos.x, this.pos.z);
+    this.air = high > 0.05;
+    this.onHull = !this.air && this.hullY > ld.groundUnderShip(this.pos.x, this.pos.z) + 0.5;
+    // off on the pack: the legs hang still until the next landing
+    this.flying = this.air && (this.flying || !!push);
+    this.jetSound(dt, push ? 1 : 0);
+    // the jet blows the dust away under it
+    if (push && high < 4 && Math.random() < dt * 40) this.kickDust(2);
+    this.updatePuffs(dt, push);
+  }
+
+  jetSound(dt, level) {
+    this.jetTimer = Math.max(0, this.jetTimer - dt);
+    if (!level || this.jetTimer > 0) return;
+    this.jetTimer = 0.09;
+    sfx.packJet();
   }
 
   // Dust from the boots: grains on clean parabolas, no air to hold them up
@@ -582,7 +735,7 @@ export class Eva {
     // the suit's limbs: walking, loping, hopping on the Moon, or hanging in weightlessness
     const dt = Math.min(0.05, this.dt || 1 / 60);
     if (this.surface) {
-      this.suit.animate({ mode: 'ground', speed: Math.hypot(this.vel.x, this.vel.z), air: !!this.air, run: !!controls.walk.run, dt });
+      this.suit.animate({ mode: 'ground', speed: this.flying ? 0 : Math.hypot(this.vel.x, this.vel.z), air: !!this.air, run: !!controls.walk.run && !this.flying, dt });
     } else {
       this.suit.animate({ mode: 'float', dt });
     }
@@ -607,7 +760,7 @@ export class Eva {
       _a.copy(this.pos).add(_w);
       // never under the ground
       const ld = g.real.lander;
-      const floor = ld.groundUnderShip(_a.x, _a.z) + 0.35;
+      const floor = this.footing(_a.x, _a.z) + 0.35;
       if (_a.y < floor) _a.y = floor;
       cam.position.copy(_a).multiplyScalar(S).applyQuaternion(ship.quaternion).add(ship.position);
       cam.quaternion.copy(ship.quaternion).multiply(_q2);
@@ -960,7 +1113,7 @@ export class Eva {
       this.liftMesh.visible = true;
       this.model.visible = true;
       this.puffPoints.material.color.setHex(g.real.lander.dustColor);
-      this.puffPoints.material.size = 0.008;
+      this.puffPoints.material.size = 0.022;
       this.puffPoints.visible = true;
       this.puffs.forEach((p) => { p.life = 0; });
       this.home = false;
@@ -968,7 +1121,7 @@ export class Eva {
       this.markEl.style.display = '';
       this.hintEl.classList.remove('faded');
       this.hintTimer = 12;
-      this.hintEl.textContent = 'WASD gehen · Shift laufen · Leertaste hüpfen · V Ansicht · F auf dem Lift: einsteigen';
+      this.hintEl.textContent = 'WASD gehen · Shift laufen · Leertaste hüpfen, halten: Boost-Pack · V Ansicht · F auf dem Lift: einsteigen';
       g.hud.toast(g.real.lander.standText, 'info');
       return;
     }
@@ -1004,17 +1157,20 @@ export class Eva {
     const ship = this.game.ship;
     if (this.thrusting && this.step === 'space') {
       this.puffTimer += dt;
-      while (this.puffTimer > 0.025) {
-        this.puffTimer -= 0.025;
+      const every = this.surface ? 0.008 : 0.025;
+      while (this.puffTimer > every) {
+        this.puffTimer -= every;
         const p = this.puffs.find((x) => x.life <= 0);
         if (!p) break;
         // From the backpack corner that faces away from the push
         _v.copy(acc).normalize();
         _inv.copy(this.quat).invert();
         _w.copy(_v).applyQuaternion(_inv);
-        p.p.set(-Math.sign(_w.x || 1) * 0.29, 0.06 - Math.sign(_w.y || 1) * 0.36, 0.29).applyQuaternion(this.quat).add(this.pos);
-        p.v.copy(this.vel).addScaledVector(_v, -2.2).add(_w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.6));
+        p.p.set(this.surface ? (Math.random() < 0.5 ? -0.24 : 0.24) : -Math.sign(_w.x || 1) * 0.29, 0.06 - Math.sign(_w.y || 1) * 0.36, 0.29).applyQuaternion(this.quat).add(this.pos);
+        p.v.copy(this.vel).addScaledVector(_v, this.surface ? -6 : -2.2).add(_w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.6));
         p.life = 0.35 + Math.random() * 0.2;
+        // spread over the frame, so the jet is a stream and not beads
+        p.p.addScaledVector(p.v, Math.random() * dt);
         p.ground = false;
       }
     }
@@ -1024,6 +1180,7 @@ export class Eva {
     this.puffs.forEach((p) => {
       if (p.life <= 0) return;
       p.life -= dt;
+      if (ld && !p.ground && p.p.y < ld.groundUnderShip(p.p.x, p.p.z) + 0.05) { p.v.y = 0; p.v.x *= 1.05; p.v.z *= 1.05; }
       if (ld && p.ground) {
         p.v.y -= ld.gravity * dt;
         if (p.p.y < ld.groundUnderShip(p.p.x, p.p.z)) { p.life = 0; return; }
@@ -1044,8 +1201,11 @@ export class Eva {
     const d = this.pos.distanceTo(this.outer);
     const sp = this.vel.length();
     const far = d > 1000;
+    // the pack's charge: a thin line, only while it is not full
+    this.packEl.classList.toggle('on', this.surface && this.pack < 0.98);
+    this.packEl.firstChild.style.transform = `scaleX(${this.pack.toFixed(3)})`;
     this.infoEl.innerHTML = this.surface
-      ? `${g.real.lander.label.toUpperCase()} · ${g.real.lander.placeName()}<br>SCHIFF ${fmtDist(Math.hypot(this.pos.x - this.outer.x, this.pos.z - this.outer.z))} · ${fmt(Math.hypot(this.vel.x, this.vel.z))} m/s`
+      ? `${g.real.lander.label.toUpperCase()} · ${g.real.lander.placeName()}<br>SCHIFF ${fmtDist(Math.hypot(this.pos.x - this.outer.x, this.pos.z - this.outer.z))} · ${fmt(Math.hypot(this.vel.x, this.vel.z))} m/s${this.flying ? ` · HÖHE ${fmt(Math.max(0, this.pos.y - FEET - g.real.lander.groundUnderShip(this.pos.x, this.pos.z)))} m` : ''}`
       : `SCHIFF ${fmtDist(d)} · ${fmt(sp)} m/s${this.home ? ' · <b>RÜCKFLUG</b>' : ''}${far ? '<br><span class="warn">Weit draußen: H fliegt zurück</span>' : ''}`;
     // The hatch marker: where it is on screen, or at the edge towards it
     const lift = this.via === 'lock';

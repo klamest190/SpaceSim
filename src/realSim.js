@@ -13,6 +13,12 @@ import { spaceAudio } from './audio';
 import { music } from './music';
 import { units } from './units';
 import { RealMaps } from './realMaps';
+import { EARTH_AIR } from './trueAir';
+import { EarthTerrain } from './earthTerrain';
+import { EarthClouds } from './earthClouds';
+import { EarthFlight } from './earthFlight';
+import { EarthCity } from './earthCity';
+import { EarthTour } from './earthTour';
 import { RealSwarm } from './realSwarm';
 import { StarMap } from './starMap';
 import { EXTRA_BODIES, EXTRA_MOONS, BODY_ORDER } from './realBodies';
@@ -323,6 +329,13 @@ export class RealSim {
     this.comets = new RealComets(this, this.planets.filter((p) => p.comet), { km: KM, toReal: TO_REAL });
     // The true faces of the bodies (spacecraft maps), loaded in the background
     this.maps = new RealMaps(this);
+    // Earth from close by: clouds one can fly through, and the true ground
+    this.clouds = new EarthClouds(this);
+    this.terrain = new EarthTerrain(this, { l2r: L2R });
+    this.city = new EarthCity(this, { l2r: L2R });
+    this.flight = new EarthFlight(this, { l2r: L2R, realtime: REALTIME });
+    // J: sights, cities and landscapes to fly to
+    this.tour = new EarthTour(this);
     this.envProbe = new EnvProbe(this.renderer, this, this.sunPower);
     this.eyes = new EyeAdaptation(this);
     this.buildHud();
@@ -388,6 +401,7 @@ export class RealSim {
     const career = this.game.solarSystem.planets;
     const add = (src, seed, parent) => {
       const data = { ...src, radius: src.realRadius / KM };
+      if (src.name === 'Earth') data.atmosphere = EARTH_AIR;
       // The career's body of the same name lends its baked maps: drawn here at its true size
       const twin = career.find((p) => p.name === (src.twin || src.name));
       const body = new PlanetBody(this.renderer, data, seed, twin ? twin.body : null);
@@ -485,7 +499,13 @@ export class RealSim {
 
     // The true solar system first, then the game's scene (ship, cockpit, shots) over it with fresh depth
     this.pass = new RenderPass(this.scene, this.camera);
+    // (with a depth picture, so the clouds know what stands before them)
+    [g.composer.renderTarget1, g.composer.renderTarget2].forEach((rt) => {
+      rt.depthTexture = new THREE.DepthTexture(rt.width, rt.height, THREE.FloatType);
+      rt.dispose();
+    });
     g.composer.insertPass(this.pass, 0);
+    g.composer.insertPass(this.clouds, 1);
     g.renderPass.clear = false;
     g.renderPass.clearDepth = true;
 
@@ -555,6 +575,14 @@ export class RealSim {
         g.applySettings();
         this.setGravity(gravSel.value === 'real');
       });
+    }
+    // Whose pictures and heights the Earth from close by is made of
+    const body = document.querySelector('#pause-screen .pause-body');
+    if (body) {
+      const credit = document.createElement('p');
+      credit.className = 'pause-hint dim';
+      credit.innerHTML = 'Erde: <a style="color:inherit" href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless – https://s2maps.eu</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 &amp; 2017), <a style="color:inherit" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, Farben angepasst · Höhen: Terrain Tiles (Mapzen, AWS Open Data) · Gebäude und Straßen: <a style="color:inherit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap-Mitwirkende</a>, <a style="color:inherit" href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>, © OpenMapTiles';
+      body.after(credit);
     }
     const actions = document.querySelector('#pause-screen .pause-actions');
     if (actions && CAREER_ENABLED) {
@@ -890,7 +918,7 @@ export class RealSim {
 
   // True gravity acts on the ship right now: switched on, in a body's field, flying by itself
   gravityLive() {
-    return this.gravityOn && !this.goto && !this.lander.active && !!this.frame && this.frame !== this.sun && this.frame.mu > 0;
+    return this.gravityOn && !this.goto && !this.tour.active && !this.lander.active && !this.flight.inAir && !!this.frame && this.frame !== this.sun && this.frame.mu > 0;
   }
 
   setGravity(on) {
@@ -1002,7 +1030,9 @@ export class RealSim {
     let best = null;
     let alt = Infinity;
     this.planets.forEach((p) => {
-      const h = p.group.position.distanceTo(pos) - p.radius;
+      let h = p.group.position.distanceTo(pos) - p.radius;
+      // over the Earth's true ground: the height over the land below
+      if (p === this.earth && this.terrain.on) h = Math.max(0, h - this.terrain.heightUnder(pos) * 1e-5);
       if (h < alt) { alt = h; best = p; }
     });
     return { body: best, alt };
@@ -1012,7 +1042,7 @@ export class RealSim {
   keepClear() {
     this.planets.forEach((p) => {
       const rel = _w.copy(this.shipPos).sub(p.group.position);
-      const min = p === this.sun ? p.radius * 1.02 : p.reach * 1.0004 + 0.004;
+      const min = p === this.sun ? p.radius * 1.02 : p === this.earth && this.terrain.on ? this.flight.floor(this.shipPos) : p.reach * 1.0004 + 0.004;
       const d = rel.length();
       if (d < min) {
         rel.multiplyScalar(min / Math.max(d, 1e-9));
@@ -1235,6 +1265,10 @@ export class RealSim {
     ship.orbitalThrust = 0;
     if (this.lander.active) {
       this.lander.beforeShip();
+      return;
+    }
+    if (this.tour.active) {
+      this.tour.beforeShip();
       return;
     }
     const k = controls.keys;
@@ -1465,6 +1499,7 @@ export class RealSim {
     this.updateBodies();
     this.crafts.update();
     this.maps.update(this.days);
+    this.flight.carry(delta);
 
     if (this.goto) {
       if (delta > 0) {
@@ -1474,6 +1509,8 @@ export class RealSim {
     } else if (this.lander.active) {
       // Landing, landed or lifting off: pinned over a spot of the turning body
       this.lander.pin(delta);
+    } else if (this.tour.active) {
+      if (delta > 0) this.tour.fly(delta);
     } else {
       this.offset.addScaledVector(_v.copy(ship.position).sub(this.lastLocal), L2R * this.driveMult);
       if (this.gravityLive() && delta > 0) {
@@ -1492,8 +1529,9 @@ export class RealSim {
     // Docked at a station: held at its port
     this.crafts.pinDocked();
     this.updateDrive();
-    if (!this.goto && !this.lander.active) this.pickFrame();
-    if (!this.lander.active) this.keepClear();
+    if (!this.goto && !this.lander.active && !this.tour.active) this.pickFrame();
+    if (!this.lander.active && !this.tour.active) this.keepClear();
+    if (!this.lander.active && !this.tour.active) this.flight.houses();
     if (!this.goto && !this.lander.active) this.crafts.contact(frameTime);
     // Lifting off the ground, arriving from a long flight or switching gravity on: straight onto a circular orbit
     if (this.wasLanding && !this.lander.active) this.settleOrbit = this.gravityOn;
@@ -1521,6 +1559,7 @@ export class RealSim {
     this.swarm.update();
     this.lightShip();
     this.lander.afterLight();
+    this.flight.light(frameTime);
     this.updateView(frameTime);
     this.updateHud(frameTime);
     const show = g.simRunning && !this.clean && !(g.photo && g.photo.active) && !g.onFoot.active;
@@ -1534,6 +1573,7 @@ export class RealSim {
     gc.getWorldPosition(_v);
     gc.getWorldQuaternion(this.camera.quaternion);
     this.camera.position.copy(_v).sub(this.game.ship.position).multiplyScalar(L2R).add(this.shipPos);
+    this.flight.guardCamera();
     let dirty = false;
     if (this.camera.fov !== gc.fov || this.camera.aspect !== gc.aspect) {
       this.camera.fov = gc.fov;
@@ -1542,7 +1582,7 @@ export class RealSim {
     }
     // Near plane in step with the height, so close to the ground nothing clips and far out depth stays precise
     const { alt } = this.nearestSurface(this.camera.position);
-    const near = THREE.MathUtils.clamp(alt * 0.05, 0.0005, 50);
+    const near = THREE.MathUtils.clamp(alt * 0.05, this.terrain.on ? 0.000003 : 0.0005, 50);
     if (Math.abs(near - this.camera.near) / this.camera.near > 0.2) {
       this.camera.near = near;
       dirty = true;
@@ -1597,7 +1637,7 @@ export class RealSim {
     const zu = this.zodiacal.material.uniforms;
     const sunDist = Math.max(cam.length(), 1);
     zu.uSunDir.value.copy(cam).multiplyScalar(-1 / sunDist);
-    zu.uDust.value = THREE.MathUtils.clamp((AU_KM / KM) / sunDist, 0.25, 1.6);
+    zu.uDust.value = THREE.MathUtils.clamp((AU_KM / KM) / sunDist, 0.25, 1.6) * this.skyThrough * (1 - 0.85 * this.flight.share);
     this.sunVisibility = this.sunVisibilityAt(cam);
     const corona = this.sun.body.corona;
     if (corona) corona.material.opacity = THREE.MathUtils.lerp(1, 0.25, this.sunVisibility);
@@ -1623,7 +1663,10 @@ export class RealSim {
       }
     });
     if (!this.away) this.maps.updateDetail(this.camera, frameTime);
+    this.terrain.update(this.camera, frameTime);
+    this.city.update(this.camera, frameTime);
     this.planets.forEach((p) => p.body.updateView(this.camera));
+    this.clouds.update(this.terrain.altKm);
     if (!this.away) this.plumes.forEach(({ moon, plumes }) => plumes.update(this.camera, this.time, this.renderer, this.sunVisibilityAt(moon.group.position, moon)));
 
     this.updatePoints();
@@ -1636,7 +1679,7 @@ export class RealSim {
     const g = this.game;
     const glare = g.glare;
     glare.update(this);
-    glare.pass.uniforms.uStrength.value *= GLARE_KEEP * this.lander.glareScale();
+    glare.pass.uniforms.uStrength.value *= GLARE_KEEP * this.lander.glareScale() * this.flight.glare;
     const seated = g.simRunning && g.ship.cameraMode === 'cockpit' && !g.onFoot.active && !(g.photo && g.photo.active);
     glare.pass.uniforms.uDirt.value = seated ? 1 : 0;
   }
@@ -1651,7 +1694,7 @@ export class RealSim {
     const size = geo.attributes.aSize.array;
     this.points.position.copy(cam);
     const pxPerRad = window.innerHeight / (2 * Math.tan((this.camera.fov / 2) * DEG));
-    const gain = THREE.MathUtils.clamp(this.skyAdapt, 0.45, 1.3);
+    const gain = THREE.MathUtils.clamp(this.skyAdapt, 0.45, 1.3) * this.skyThrough;
     const c = new THREE.Color();
     this.planets.forEach((p, i) => {
       _v.copy(p.group.position).sub(cam);
@@ -1768,6 +1811,10 @@ export class RealSim {
     this.game.hud.toast('Jetzt, in Echtzeit', 'info');
   }
 
+  toRealtime() {
+    this.rateIndex = REALTIME;
+  }
+
   setRate(i) {
     this.rateIndex = THREE.MathUtils.clamp(i, 0, RATES.length - 1);
     this.game.hud.toast(`Zeitraffer: ${RATES[this.rateIndex][1]}`, 'info');
@@ -1804,7 +1851,7 @@ export class RealSim {
         </div>
         <div class="rs-rate" id="rs-drive"></div>
         <div class="rs-rate hidden" id="rs-system"></div>
-        <div class="rs-keys"><b>N</b> Sternenkarte · <b>X</b> hinfliegen<br><b>, .</b> Zeit · <b>F2</b> Anzeigen aus<span id="rs-key-hold"><br><b>B</b> Bahn halten</span></div>
+        <div class="rs-keys"><b>N</b> Sternenkarte · <b>X</b> hinfliegen<br><b>J</b> Reiseziele auf der Erde<br><b>, .</b> Zeit · <b>F2</b> Anzeigen aus<span id="rs-key-hold"><br><b>B</b> Bahn halten</span></div>
         <div class="rs-land hidden" id="rs-land"></div>
       </div>
 `;
@@ -1859,6 +1906,7 @@ export class RealSim {
     const show = g.simRunning && !(g.photo && g.photo.active) && !g.onFoot.active;
     this.hud.root.classList.toggle('hidden', !show);
     this.scan.update(frameTime, show && !this.clean);
+    this.tour.updateLabels(show && !this.clean);
     if (!show) return;
 
     // Which bodies the HUD may mark (ui.js asks markerVisible): not behind another body, not a moon crowding its
@@ -1917,7 +1965,7 @@ export class RealSim {
       this.hud.system.textContent = sysText;
       this.hud.system.classList.toggle('hidden', !sysText);
     }
-    // Landing on the Moon or Mars: L, when near enough; lifting off again
+    // Landing on the Moon, Mars or Earth: L, when near enough; lifting off again
     const ld = this.lander;
     const landText = ld.state === 'landed' ? '<b>L</b> Abheben · <b>E</b> aussteigen (Bodenschleuse)'
       : ld.state === 'descent' ? `Landeanflug · ${fmtDist(Math.max(0, ld.alt - CLEAR - (ld.ready ? ld.hGround : ld.hSite)) / 1000)}`

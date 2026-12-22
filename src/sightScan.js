@@ -193,7 +193,7 @@ export class SightScan {
     const km = d * this.km;
     // Close over a body its height counts, further out the distance
     const close = !p.isCraft && p !== sim.sun && d < p.radius * 25;
-    const text = close ? `Höhe ${this.fmt.fmtDist(Math.max(0, km - p.data.realRadius))}` : this.fmt.fmtDist(km);
+    const text = close ? `Höhe ${this.fmt.fmtDist(Math.max(0, p === sim.earth && sim.terrain.on ? sim.flight.overGround() / 1000 : km - p.data.realRadius))}` : this.fmt.fmtDist(km);
     if (text !== this.el.dist.textContent) this.el.dist.textContent = text;
   }
 }

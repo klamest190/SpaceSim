@@ -63,6 +63,23 @@ Bahndaten: CelesTrak (öffentliche NORAD-Daten), alle 12 Stunden frisch geladen.
 eingebauten Daten: `src/realCraftData.js` (ISS, Tiangong, Hubble, GPS, Galileo, Stand 04.12.2026) und
 `public/data/swarm.json` (Starlink, OneWeb, Kuiper, Stand 05.12.2026).
 
+## Die Erde aus der Nähe (Landen und Tiefflug)
+
+Unter etwa 1.000 km Höhe lädt das Spiel den echten Boden in Kacheln aus dem Internet (`src/earthTileWorker.js`), bis
+etwa 24 Bilder je Sekunde und Server (Höhen von Amazons Speicher: 90), und nichts davon wird im Projekt gespeichert. Ohne Internet bleibt die glatte
+Erdkugel.
+
+| Was | Quelle | Lizenz |
+|---|---|---|
+| Höhen | Terrain Tiles (Mapzen / AWS Open Data, Format „terrarium“): SRTM, GMTED2010, ETOPO1 und Landesvermessungen, etwa 30 m | frei, mit Nennung |
+| Satellitenbilder | Sentinel-2 cloudless – https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017), 10 m | CC BY 4.0 |
+| Häuser, Straßen, Brücken, Wälder, Gewässer (`src/earthCityWorker.js`) | © OpenStreetMap-Mitwirkende, über OpenFreeMap (https://openfreemap.org), Schema © OpenMapTiles | ODbL, mit Nennung |
+| ground/ground_color.jpg, ground_normal.jpg | Poly Haven: leafy_grass, rock_ground_02, gravelly_sand, forrest_ground_01, je vier untereinander | CC0 |
+
+Die Farben der Satellitenbilder sind aufgehellt und etwas entsättigt. Relief unter etwa 30 m, Wellen und die Struktur des
+Bodens sind berechnet. Sehenswürdigkeiten sind selbst gebaut (`src/landmarks.js`); Fassaden, Dachformen, Bäume und Verkehr
+sind erfunden, wo die Karte nichts dazu sagt. Wo Wolken stehen, sagt earth_clouds.jpg; ihre Form ist berechnet.
+
 ## Landen (Taste L, Mond und Mars)
 
 Die Höhen beim Landen stammen von Laser-Höhenmessern:

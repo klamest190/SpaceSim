@@ -375,7 +375,7 @@ class Game {
     controls.onPress('z', () => this.radio.hail());
 
     // J: the journal, where every quest and its place is a keypress away
-    controls.onPress('j', () => { if (!this.real) this.journal.toggle(); });
+    controls.onPress('j', () => { if (this.real) this.real.tour.toggle(); else this.journal.toggle(); });
 
     controls.onPress('f', () => {
       if (!this.flying()) return;
@@ -468,7 +468,7 @@ class Game {
     // Losing the mouse in flight (Esc, alt-tab) pauses the game
     controls.onLockChange = (locked) => {
       if (!locked && this.photo.active) this.photo.exit();
-      if (!locked && this.flying() && !this.ui.navMap.isOpen && !this.ui.pauseOpen) this.ui.openPause('log');
+      if (!locked && this.flying() && !(this.real && this.real.tour.isOpen) && !this.ui.navMap.isOpen && !this.ui.pauseOpen) this.ui.openPause('log');
     };
 
     document.getElementById('respawn-btn').addEventListener('click', () => this.respawnShip());

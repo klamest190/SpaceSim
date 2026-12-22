@@ -663,7 +663,7 @@ export class RealCrafts {
     const size = geo.attributes.aSize.array;
     this.points.position.copy(cam);
     const pxPerRad = window.innerHeight / (2 * Math.tan((sim.camera.fov / 2) * DEG));
-    const gain = THREE.MathUtils.clamp(sim.skyAdapt || 1, 0.45, 1.3);
+    const gain = THREE.MathUtils.clamp(sim.skyAdapt || 1, 0.45, 1.3) * sim.skyThrough;
     this.list.forEach((c, i) => {
       const local = this.toShip(c.group.position, c.proxy.group.position);
       _a.copy(c.group.position).sub(cam);

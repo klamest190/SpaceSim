@@ -2,6 +2,10 @@
 // atmosphere, rings and the Sun. All lighting happens in planet-local space (planet centre at the
 // origin, world orientation), so huge world coordinates never reach the fragment math.
 
+import { RAY_SPHERE, AIR_LUT_GLSL, TRUE_AIR_GLSL } from './airGlsl';
+
+export { RAY_SPHERE };
+
 export const NOISE_GLSL = /* glsl */ `
 const float PI = 3.141592653589793;
 
@@ -112,24 +116,6 @@ float detailOctaves(vec3 pos, float freq) {
 }
 `;
 
-// Ray against a sphere at the origin: entry and exit distance, or (1e9, -1e9) on a miss
-export const RAY_SPHERE = /* glsl */ `
-vec2 raySphere(vec3 ro, vec3 rd, float r) {
-  float b = dot(ro, rd);
-  float c = dot(ro, ro) - r * r;
-  float d = b * b - c;
-  if (d < 0.0) return vec2(1e9, -1e9);
-  d = sqrt(d);
-  return vec2(-b - d, -b + d);
-}
-
-// Whether a ray from ro along rd runs into the sphere ahead of it
-bool hitsSphere(vec3 ro, vec3 rd, float r) {
-  vec2 t = raySphere(ro, rd, r);
-  return t.x <= t.y && t.y > 0.0;
-}
-`;
-
 // Single scattering through an exponential atmosphere (Rayleigh + Mie), planet-local units
 export const ATMOSPHERE_GLSL = RAY_SPHERE + /* glsl */ `
 uniform float uAtmoTop;
@@ -166,6 +152,10 @@ float ozoneDensity(float h) { return max(0.0, 1.0 - abs(h / uHR - 3.1) / 1.9); }
 #define OZONE_EXT(o) vec3(0.0)
 #endif
 
+#ifdef TRUE_AIR
+// Earth in the realistic mode: thin air with finer sums (airGlsl.js)
+` + AIR_LUT_GLSL + TRUE_AIR_GLSL + /* glsl */ `
+#else
 // Light scattered more than once (Hillaire 2020): a small table per planet holds, for each height and Sun
 // elevation, the light arriving from all directions after two and more bounces, ground included (bakeMultiScatter
 // in planets.js). It brightens the day sky a little and fills the twilight past the terminator.
@@ -256,7 +246,7 @@ void atmosphere(vec3 ro, vec3 rd, float tMax, vec3 sunDir, float radius, out vec
   inscatter = uSunE * (sumR * uBetaR * phaseR + sumM * MIE_SCA * phaseM + sumMS);
   transmit = exp(-(uBetaR * odR + MIE_EXT * odM + OZONE_EXT(odO)));
 }
-
+#endif
 `;
 
 // The table for multiScat(): x = Sun elevation cosine (-1..1), y = height (ground..top). For each texel, light from
@@ -1136,16 +1126,24 @@ varying vec3 vRel;
 varying vec3 vLocal;
 varying vec3 vEast;
 varying vec3 vNorth;
+#ifdef POLAR_CAPS
+uniform float uPolarOnly;
+#endif
 void main() {
   vObj = position;
   vLocal = position;
-  vRel = mat3(modelMatrix) * position;
+  vec3 pos = position;
+#ifdef POLAR_CAPS
+  // the Antarctic plateau, about as high as the tiles' edge where the true ground ends
+  pos *= 1.0 + uPolarOnly * 0.00043 * smoothstep(0.985, 0.998, -position.y);
+#endif
+  vRel = mat3(modelMatrix) * pos;
   // Surface frame in world orientation: east along the longitudes, north along the meridians
   vec3 east = vec3(-position.z, 0.0, position.x);
   east = dot(east, east) < 1e-10 ? vec3(0.0, 0.0, 1.0) : normalize(east);
   vEast = normalize(mat3(modelMatrix) * east);
   vNorth = normalize(mat3(modelMatrix) * cross(east, normalize(position)));
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
   #include <logdepthbuf_vertex>
 }
 `;
@@ -1153,7 +1151,7 @@ void main() {
 // Eclipses: how much sunlight reaches a point when moons (or the planet, for a moon) stand in front of the Sun.
 // Discs compared by apparent size: umbra, penumbra, or an annular eclipse where the body is too small.
 // In a full shadow only light bent through the caster's air arrives (a blood-red Moon in Earth's shadow).
-const ECLIPSE_GLSL = /* glsl */ `
+export const ECLIPSE_GLSL = /* glsl */ `
 uniform vec4 uCasters[4];  // xyz: centre relative to this body, world orientation; w: radius (0 = unused)
 uniform float uSunAng;     // angular radius of the Sun seen from this body
 uniform vec3 uUmbraTint;
@@ -1196,24 +1194,7 @@ varying vec3 vEast;
 varying vec3 vNorth;
 `;
 
-export const SURFACE_FRAGMENT = NOISE_GLSL + BODY_UNIFORMS + ECLIPSE_GLSL + /* glsl */ `
-#include <logdepthbuf_pars_fragment>
-uniform sampler2D uColorMap;
-uniform sampler2D uAuxMap;
-uniform sampler2D uRingMap;
-uniform vec3 uSunDirObj;
-uniform float uBump;
-uniform float uCloudShift;
-uniform float uCloudAlt;
-uniform float uCloudBase;
-uniform vec3 uRingNormal;
-uniform vec2 uRingRange;
-#ifdef HAS_ATMO
-` + ATMOSPHERE_GLSL + /* glsl */ `
-#else
-` + RAY_SPHERE + /* glsl */ `
-#endif
-
+export const DETAIL_GLSL = /* glsl */ `
 #ifdef SURFACE_DETAIL
 // Fine tiles under the ship (surfaceDetail.js): four windows of 4 x 4 tiles, each wrapped round in its texture.
 // uDetailWin: first tile column and row, degrees per tile (0 = off), tiles round the globe
@@ -1266,7 +1247,27 @@ float detailLevel(sampler2D tex, int li, vec2 ll, vec2 llx, vec2 lly, inout vec3
   return w;
 }
 #endif
+`;
 
+export const SURFACE_FRAGMENT = NOISE_GLSL + BODY_UNIFORMS + ECLIPSE_GLSL + /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+uniform sampler2D uColorMap;
+uniform sampler2D uAuxMap;
+uniform sampler2D uRingMap;
+uniform vec3 uSunDirObj;
+uniform float uBump;
+uniform float uCloudShift;
+uniform float uCloudAlt;
+uniform float uCloudBase;
+uniform vec3 uRingNormal;
+uniform vec2 uRingRange;
+#ifdef HAS_ATMO
+` + ATMOSPHERE_GLSL + /* glsl */ `
+#else
+` + RAY_SPHERE + /* glsl */ `
+#endif
+
+` + DETAIL_GLSL + /* glsl */ `
 #ifdef HEIGHT_MAP
 // Relief from an elevation map of its own (realMaps.js: kilometres, half floats, mip levels made on the CPU).
 // Read through a cubic B-spline, slopes and all, so the light runs smoothly over the texel grid instead of showing
@@ -1307,10 +1308,16 @@ vec2 heightSlope(vec2 uv, float lod) {
 }
 #endif
 
+#ifdef POLAR_CAPS
+uniform float uPolarOnly;
+#endif
 void main() {
   vec3 n = normalize(vRel);
   vec3 o = normalize(vObj);
   vec2 uv = sphereUV(o);
+#ifdef POLAR_CAPS
+  if (uPolarOnly > 0.5 && abs(o.y) < 0.99620) discard;   // 85 degrees: the tiles of earthTerrain.js end there
+#endif
   vec4 tex = texture2D(uColorMap, uv);
   vec3 albedo = toLinear(tex.rgb);
   vec3 toCam = uCamLocal - vRel;
@@ -1319,6 +1326,9 @@ void main() {
   vec3 L = uSunDir;
   // Detail noise only where the pixel resolves it: nothing from afar, up to five octaves close up
   float octaves = detailOctaves(vRel, uDetailFreq);
+#ifdef POLAR_CAPS
+  octaves *= 1.0 - uPolarOnly;   // the ice cap as smooth as the true ground it joins
+#endif
   float detail = clamp(octaves, 0.0, 1.0);
   int oct = int(ceil(octaves));
 
@@ -1424,8 +1434,14 @@ void main() {
   float geo = dot(n, L);
   float lit = max(dot(N, L), 0.0) * smoothstep(-0.03, 0.08, geo);
   vec3 shade = eclipse(vRel, L);
+#ifdef TRUE_AIR
+  // What the air leaves of the sunlight (orange where it grazes), and the light of the sky
+  vec3 sun = vec3(1.08) * uLight * shade * airTrans(0.0, geo, uRadius) * sunOver(0.0, geo, uRadius);
+  vec3 color = albedo * (sun * max(dot(N, L), 0.0) + skyLight(0.0, geo, uRadius) * uSunE * shade);
+#else
   vec3 sun = vec3(1.0, 0.97, 0.93) * uLight * shade;
   vec3 color = albedo * sun * lit;
+#endif
   // Earthshine on the Moon, Jupiter-shine on its moons: the ashen glow of the night side
   color += albedo * uShineCol * max(dot(N, uShineDir), 0.0);
 
@@ -1447,6 +1463,9 @@ void main() {
   vec3 shadowDir = normalize(o + uSunDirObj * (0.5 * (uCloudAlt + uCloudBase) / uRadius) / max(dot(o, uSunDirObj), 0.25));
   float cloudShadow = texture2D(uAuxMap, sphereUV(rotY(shadowDir, uCloudShift))).g;
   float cloudHere = texture2D(uAuxMap, sphereUV(rotY(o, uCloudShift))).g;
+#ifdef POLAR_CAPS
+  cloudShadow *= 1.0 - uPolarOnly;
+#endif
   color *= 1.0 - 0.55 * cloudShadow;
 
   // Sun glint on open water
@@ -1499,6 +1518,9 @@ uniform sampler2D uAuxMap;
 uniform float uCloudAlt;    // cloud tops at most this high above the ground
 uniform float uCloudBase;   // flat bases this high
 uniform mat3 uCloudInv;     // world orientation -> the cloud layer's own (it turns a little faster than the ground)
+#ifdef TRUE_AIR
+uniform float uCloudShell;  // how much of the clouds the shell draws (the rest: earthClouds.js)
+#endif
 ` + ATMOSPHERE_GLSL + /* glsl */ `
 // Clouds with height. The cover map (how much of the sky is cloud, from satellites) is read as a height field: each
 // column of cloud stands on a flat base and reaches up the higher, the denser the cover: thin edges and broken
@@ -1685,10 +1707,15 @@ void main() {
   }
   // Clouds scatter light many times over: even a side turned from the Sun glows, only less
   float direct = 0.4 + 0.6 * clamp((dot(N, L) + 0.2) / 1.2, 0.0, 1.0);
+#ifdef TRUE_AIR
+  vec3 sun = vec3(1.08) * uLight * airTrans(hAbs, geo, uRadius) * eclipse(P, L) * sunOver(hAbs, geo, uRadius);
+  vec3 sky = skyLight(hAbs, geo, uRadius) * uSunE * (0.75 + 0.25 * dot(N, up)) + sun * max(geo, 0.0) * 0.12;
+#else
   vec3 sun = vec3(1.0, 0.97, 0.93) * uLight * sunThrough(P, L) * eclipse(P, L) * sunUp;
   // Skylight from above (blue, gone once the Sun is down) and light bounced up from the deck below
   float day = smoothstep(-0.15, 0.25, geo);
   vec3 sky = uLight * day * (vec3(0.07, 0.10, 0.17) * (0.6 + 0.4 * dot(N, up)) + vec3(0.05) * (1.0 - 0.5 * dot(N, up)));
+#endif
   // thin cloud lets more light through and looks less solid in its shading
   vec3 white = vec3(0.92, 0.93, 0.95) * (0.8 + 0.16 * cover) * (0.94 + 0.08 * coverAt(o).y);
   vec3 color = white * (sun * direct * mix(1.0, shadow, 0.85) + sky) + vec3(0.004);
@@ -1697,6 +1724,9 @@ void main() {
   vec3 transmit;
   atmosphere(ro, rd, tHit, L, uRadius, inscatter, transmit);
   color = color * transmit + inscatter;
+#ifdef TRUE_AIR
+  alpha *= uCloudShell;
+#endif
   gl_FragColor = vec4(color, alpha * 0.97);
   #include <logdepthbuf_fragment>
 }
@@ -1740,9 +1770,18 @@ vec3 limbRing(vec3 ro, vec3 rd, vec3 sunDir) {
 // astronauts' night photographs. The layer is set as a share of the air shell, at about the true 100 km.
 // The ray's column through a thin layer: a grazing path near its lowest point, h(s) = hmin + s² / 2R, summed over
 // both sides of the tangent point in front of the eye.
+#ifdef TRUE_AIR
+#define GLOW_H 0.95      // the same height and width in the thin shell of the true air
+#define GLOW_W 0.05
+#else
 #define GLOW_H 0.4       // height of the layer, share of the air shell
 #define GLOW_W 0.022     // its half width, the same
+#endif
+#ifdef TRUE_AIR
+#define GLOW_GAIN 0.00009
+#else
 #define GLOW_GAIN 0.0006
+#endif
 vec3 airglow(vec3 ro, vec3 rd, vec3 sunDir) {
   float shell = uAtmoTop - uRadius;
   float hA = shell * GLOW_H;
@@ -1770,6 +1809,10 @@ vec3 airglow(vec3 ro, vec3 rd, vec3 sunDir) {
   }
   // Only on the night side: by day the sky drowns it
   float night = smoothstep(0.08, -0.12, dot(normalize(pc), sunDir));
+#ifdef TRUE_AIR
+  // from the ground it is far too faint for the eye
+  night *= smoothstep(0.3, 2.0, (length(ro) - uRadius) / shell);
+#endif
   return vec3(0.5, 1.0, 0.38) * GLOW_GAIN * col / w * night;
 }
 #endif

@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { dirOf } from './earthTerrain';
 import { MOON_SHADOW, SHADOW_GLSL, SHADOW_LAYER, patchMoonShadow } from './moonShadow';
 
-// Landing on the Moon or on Mars (realistic mode, L when close enough) and the ground you then walk on.
+// Landing on the Moon, on Mars or on Earth (realistic mode, L when close enough) and the ground you then walk on.
+//
+// Earth's ground is streamed and drawn by earthTerrain.js whether one lands or not; here only a dry, level spot on it
+// is picked and the ship set down there. What follows is the Moon and Mars:
 //
 // Under the ship a piece of the true body is built at full scale: the lie of the land from a laser altimeter's
 // height map (the Moon: LRO LOLA, about 10 km a pixel; Mars: MGS MOLA, about 7 km a pixel), its colour from the
@@ -35,6 +39,25 @@ const LAYERS = [
 ];
 
 const BODIES = {
+  Earth: {
+    label: 'Erde', dative: 'der Erde', surface: 'ERDOBERFLÄCHE', R: 6371000, gravity: 9.81, ascent: 120000,
+    terrain: true, maxKm: 2000,
+    dust: 0x8a7a62,
+    standText: 'Du stehst auf der Erde. Volle Schwere: Leertaste springt, halten zündet das Boost-Pack.',
+    places: [
+      ['Alpen', 46.5, 9.5, 260], ['Jungfrau-Region', 46.54, 7.98, 25], ['Zugspitze', 47.42, 10.99, 15], ['Mont Blanc', 45.83, 6.86, 20],
+      ['Himalaya', 28.3, 86, 350], ['Mount Everest', 27.99, 86.93, 25], ['Sahara', 23.5, 8, 1700], ['Namib', -24.5, 15.2, 250],
+      ['Grand Canyon', 36.1, -112.1, 60], ['Yosemite', 37.75, -119.55, 35], ['Death Valley', 36.4, -116.9, 70], ['Monument Valley', 36.98, -110.1, 25],
+      ['Patagonien', -49.5, -71.5, 450], ['Amazonien', -4.5, -63, 1300], ['Anden', -15, -71.5, 450], ['Serengeti', -2.4, 34.8, 120],
+      ['Island', 64.9, -18.6, 260], ['Grönland', 73, -41, 900], ['Antarktis', -80, 40, 2200], ['Outback', -25, 133, 900],
+      ['Hawaii', 19.6, -155.5, 70], ['Kilimandscharo', -3.07, 37.35, 35], ['Fuji', 35.36, 138.73, 25], ['Ätna', 37.75, 14.99, 25],
+      ['Berlin', 52.52, 13.4, 22], ['Hamburg', 53.55, 10, 18], ['München', 48.14, 11.58, 15], ['Köln', 50.94, 6.96, 13], ['Frankfurt', 50.11, 8.68, 12],
+      ['Paris', 48.86, 2.35, 20], ['London', 51.51, -0.12, 28], ['Rom', 41.9, 12.5, 16], ['Dubai', 25.15, 55.25, 25], ['New York', 40.72, -73.97, 22],
+      ['Rio de Janeiro', -22.93, -43.3, 25], ['Kapstadt', -33.95, 18.5, 25], ['Sydney', -33.87, 151.1, 25], ['Tokio', 35.69, 139.7, 30],
+      ['San Francisco', 37.76, -122.44, 15], ['Kap Canaveral', 28.5, -80.65, 25],
+      ['Deutschland', 51.1, 10.3, 330], ['Frankreich', 46.6, 2.4, 400], ['Spanien', 40.2, -3.6, 400], ['Italien', 42.8, 12.6, 250],
+    ],
+  },
   Moon: {
     label: 'Mond', dative: 'dem Mond', surface: 'MONDOBERFLÄCHE', R: 1737400, gravity: 1.62, ascent: 25000,
     heightUrl: '/maps/moon_height.png', colorUrl: '/maps/moon.jpg',
@@ -52,7 +75,7 @@ const BODIES = {
     lunar: [1.4, 0.3],                    // lunar-Lambert: Lommel-Seeliger share, Lambert share
     rockTint: [1.35, 1.32, 1.3],
     dust: 0x8f8b84,
-    standText: 'Du stehst auf dem Mond. Ein Sechstel der Erdschwere: Leertaste hüpft.',
+    standText: 'Du stehst auf dem Mond. Ein Sechstel der Erdschwere: Leertaste hüpft, halten zündet das Boost-Pack.',
     places: [
       ['Landestelle Apollo 11', 0.674, 23.473, 25], ['Landestelle Apollo 17', 20.19, 30.77, 25],
       ['Tycho', -43.3, -11.2, 50], ['Kopernikus', 9.62, -20.08, 55], ['Shackleton-Krater', -89.9, 0, 40],
@@ -82,7 +105,7 @@ const BODIES = {
     // The dusty air: vertical optical depth from the datum per colour, the dust's single-scattering albedo (it
     // swallows blue), its forward scattering (stronger in blue: the blue glow round the Sun), scale height
     atmo: { tau: [0.48, 0.52, 0.6], omega: [0.97, 0.88, 0.7], g: [0.58, 0.66, 0.84], H: 11100, ms: 1.0 },
-    standText: 'Du stehst auf dem Mars. Gut ein Drittel der Erdschwere: Leertaste hüpft.',
+    standText: 'Du stehst auf dem Mars. Gut ein Drittel der Erdschwere: Leertaste hüpft, halten zündet das Boost-Pack.',
     places: [
       ['Olympus Mons', 18.65, -133.8, 320], ['Arsia Mons', -8.26, -120.1, 220], ['Pavonis Mons', 1.48, -112.96, 190],
       ['Ascraeus Mons', 11.92, -104.08, 230], ['Elysium Mons', 25.02, 147.21, 200], ['Gale-Krater (Curiosity)', -5.4, 137.8, 80],
@@ -368,6 +391,11 @@ const _w = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _c = new THREE.Color();
+const _q2 = new THREE.Quaternion();
+const _y = new THREE.Vector3(0, 1, 0);
+
+// Named places of the Earth: [name, latitude, longitude, reach (km)] (also the travel list, earthTour.js)
+export const EARTH_PLACES = BODIES.Earth.places;
 
 export class Lander {
   constructor(sim, { km, l2r }) {
@@ -381,6 +409,8 @@ export class Lander {
     this.group.visible = false;
     this.game.scene.add(this.group);
     this.patches = [];
+    this.siteNow = new THREE.Vector3();   // where the ship is on its way there (Earth: it may glide to the coast)
+    this.heading = 0;                     // Earth: the bearing the nose keeps
     this.siteB = new THREE.Vector3();     // the landing site: up, in the body's own turning frame
     this.basis = new THREE.Quaternion();  // the site's east / up / south in the world
     this.up = new THREE.Vector3();
@@ -449,7 +479,7 @@ export class Lander {
       const b = this.sim.planets.find((p) => p.name === name);
       if (!b) continue;
       const a = this.altitudeKm(b);
-      if (a < (b.radius * this.km) * RANGE_RADII && a < alt) {
+      if (a < (BODIES[name].maxKm || (b.radius * this.km) * RANGE_RADII) && a < alt) {
         best = b;
         alt = a;
       }
@@ -459,7 +489,7 @@ export class Lander {
 
   canLand() {
     const g = this.game;
-    return this.state === 'off' && !this.sim.goto && g.flying() && !g.onFoot.active && !!this.candidate();
+    return this.state === 'off' && !this.sim.goto && !this.sim.crafts.docked && g.flying() && !g.onFoot.active && !!this.candidate();
   }
 
   // Whether this target (a body's proxy) is one L would land on now
@@ -530,6 +560,9 @@ export class Lander {
     const lon = -Math.atan2(this.siteB.z, this.siteB.x);
     this.lat = lat;
     this.lon = lon;
+    this.siteNow.copy(this.siteB);
+    this.heading = 0;
+    if (this.cfg.terrain && !this.pickLand()) return;
     this.state = 'descent';
     this.startAlt = this.altitudeKm() * 1000;
     this.fromQuat = g.ship.quaternion.clone();
@@ -538,6 +571,11 @@ export class Lander {
     this.ready = false;
     this.legK = 0;
     g.hud.toast(`Landeanflug: ${this.placeName()}`, 'info');
+    if (this.cfg.terrain) {
+      this.dur = THREE.MathUtils.clamp(8 + Math.log10(Math.max(this.startAlt, 100) / 100) * 3.4, 9, 24);
+      this.hullShadows();
+      return;
+    }
     const name = body.name;
     if (!this.maps[name]) {
       this.mapsLoading[name] = this.mapsLoading[name] || Promise.all([loadPixels(this.cfg.heightUrl), loadPixels(this.cfg.colorUrl)]);
@@ -561,11 +599,137 @@ export class Lander {
     if (this.cfg.atmo) this.dur += 3;
     this.windDir = hash3(7, 7, this.seed) * Math.PI;
     this.buildJob = this.buildAll();
-    // the ship's solid hull throws a shadow (not its glass, glows and lamps)
-    g.ship.mesh.traverse((o) => {
+    this.hullShadows();
+  }
+
+  // the ship's solid hull throws a shadow (not its glass, glows and lamps)
+  hullShadows() {
+    this.game.ship.mesh.traverse((o) => {
       const m = o.material;
       if (o.isMesh && m && !m.transparent && m.blending !== THREE.AdditiveBlending) o.layers.enable(SHADOW_LAYER);
     });
+  }
+
+  // ----- Earth: a dry, level spot ------------------------------------------------------------------------------
+
+  // Open water at a place: from the satellite's picture where it is loaded, else from the globe's map
+  isSea(lat, lon) {
+    const w = this.sim.terrain.waterAt(lat, lon);
+    if (w !== null) return w > 0.4;
+    const tex = this.body.body.uniforms.uColorMap.value;
+    const img = tex && tex.image;
+    if (!img || !img.data) return false;
+    const x = Math.floor((((lon / (2 * Math.PI) + 0.5) % 1) + 1) % 1 * img.width);
+    const y = THREE.MathUtils.clamp(Math.floor((0.5 - lat / Math.PI) * img.height), 0, img.height - 1);
+    return img.data[((img.height - 1 - y) * img.width + (img.width - 1 - x)) * 4 + 3] > 110;
+  }
+
+  setSite(lat, lon) {
+    this.lat = lat;
+    this.lon = lon;
+    dirOf(lat, lon, this.siteB);
+    this.sim.terrain.focus = { dir: this.siteB.clone(), h: this.sim.terrain.heightAt(lat, lon) };
+  }
+
+  // The nearest land to the site within km, in rings; null: only sea
+  nearestLand(km, from) {
+    const la = this.lat, lo = this.lon;
+    for (let d = from; d <= km; d *= 1.18) {
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2 + d;
+        const lat = la + (d * 1000 * Math.cos(a)) / this.R;
+        if (Math.abs(lat) > 1.48) continue;
+        const lon = lo + (d * 1000 * Math.sin(a)) / (this.R * Math.cos(la));
+        if (!this.isSea(lat, lon)) return [lat, lon];
+      }
+    }
+    return null;
+  }
+
+  // Where to come down: straight below, or on the nearest coast in reach; false if there is nothing but sea
+  pickLand() {
+    const g = this.game;
+    const fly = this.altitudeKm();
+    if (Math.abs(this.lat) > 1.47) {
+      g.hud.toast('So nah am Pol geht keine Landung', 'warn');
+      return false;
+    }
+    if (this.isSea(this.lat, this.lon)) {
+      const at = this.nearestLand(Math.max(25, fly * 1.3), 1);
+      if (!at) {
+        g.hud.toast('Unter dir ist nur Meer · für die Landung näher an Land fliegen', 'warn');
+        return false;
+      }
+      [this.lat, this.lon] = at;
+    }
+    this.setSite(this.lat, this.lon);
+    this.refined = false;
+    this.waited = 0;
+    this.baseNow = null;
+    // the nose keeps its bearing
+    const qm = this.bodyQuat(_q);
+    const up = _v.copy(this.siteB).applyQuaternion(qm);
+    const east = _w.set(0, 1, 0).applyQuaternion(qm).cross(up).normalize().clone();
+    const north = up.clone().cross(east);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(g.ship.quaternion);
+    const e = fwd.dot(east), n = fwd.dot(north);
+    this.heading = Math.hypot(e, n) > 0.05 ? Math.atan2(e, n) : 0;
+    return true;
+  }
+
+  // Each frame of the descent: once the pieces about the site are there, a level and dry spot close by; once the
+  // finest are, the ground counts as ready
+  prepareTerrain(dt) {
+    const T = this.sim.terrain;
+    this.hSite = T.heightAt(this.lat, this.lon);
+    T.focus.h = this.hSite;
+    this.waited += dt;
+    // (the houses first, so as not to come down on one)
+    if (!this.refined && T.lastZ >= 14 && (this.waited > 9 || this.sim.city.knows(this.lat, this.lon))) {
+      this.refined = true;
+      if (this.isSea(this.lat, this.lon)) {
+        const at = this.nearestLand(12, 0.05);
+        if (at) {
+          this.setSite(at[0], at[1]);
+          return;
+        }
+      }
+      let best = Infinity;
+      let site = null;
+      for (let i = 0; i < 260; i++) {
+        const d = 520 * Math.sqrt(i / 260), a = i * 2.39996;
+        const lat = this.lat + (d * Math.cos(a)) / this.R, lon = this.lon + (d * Math.sin(a)) / (this.R * Math.cos(this.lat));
+        // a good way from the water
+        let shore = this.isSea(lat, lon);
+        // nor on a house or in its shadow
+        const C = this.sim.city;
+        for (let k = 0; k < 8 && !shore; k++) shore = C.roofAt(lat + (13 * Math.cos(k * 0.785)) / this.R, lon + (13 * Math.sin(k * 0.785)) / (this.R * Math.cos(lat))) > -Infinity;
+        if (!shore && C.roofAt(lat, lon) > -Infinity) shore = true;
+        for (let k = 0; k < 6 && !shore; k++) shore = this.isSea(lat + (70 * Math.cos(k * 1.047)) / this.R, lon + (70 * Math.sin(k * 1.047)) / (this.R * Math.cos(lat)));
+        if (shore) continue;
+        const s = 14 / this.R, se = s / Math.cos(lat);
+        const tilt = Math.hypot(T.heightAt(lat + s, lon) - T.heightAt(lat - s, lon), T.heightAt(lat, lon + se) - T.heightAt(lat, lon - se)) / 28;
+        const score = tilt + d * 0.00015;
+        if (score < best) {
+          best = score;
+          site = [lat, lon];
+        }
+      }
+      if (site) this.setSite(site[0], site[1]);
+      return;
+    }
+    const settled = this.siteNow.angleTo(this.siteB) * this.R < 0.5;
+    const z = T.lastZ;
+    if (settled && this.refined && (z >= 19 || (this.waited > 25 && z >= 8))) {
+      this.siteNow.copy(this.siteB);
+      const pads = [[0, 0], [-2.6, -3.2], [2.6, -3.2], [-2.6, 6], [2.6, 6]];
+      this.hGround = Math.max(...pads.map(([x, zz]) => this.heightAt(x, zz)));
+      this.hSite = this.hGround;
+      this.rockList = [];
+      this.ready = true;
+    } else if (this.waited > 45 && z < 8) {
+      this.finish('Landung abgebrochen: das Gelände lädt nicht (Internetverbindung?)', 'warn');
+    }
   }
 
   liftOff() {
@@ -604,6 +768,12 @@ export class Lander {
 
   // local metres (x east, z south) to latitude / east longitude
   latLon(x, z) {
+    if (this.cfg.terrain) {
+      // right and back of the ship, turned to east and north
+      const c = Math.cos(this.heading), s = Math.sin(this.heading);
+      const e = x * c - z * s, n = -x * s - z * c;
+      return [this.lat + n / this.R, this.lon + e / (this.R * Math.cos(this.lat))];
+    }
     const lat = this.lat - z / this.R;
     const lon = this.lon + x / (this.R * Math.max(0.05, Math.cos(this.lat)));
     return [lat, lon];
@@ -789,6 +959,10 @@ export class Lander {
 
   // Ground height (m, in the site's flat frame, curvature included) from the finest patch that has the point
   heightAt(x, z) {
+    if (this.cfg.terrain) {
+      const [lat, lon] = this.latLon(x, z);
+      return this.sim.terrain.heightAt(lat, lon) - (x * x + z * z) / (2 * this.R);
+    }
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const P = this.patches[i];
       const u = (x + P.half) / P.step, v = (z + P.half) / P.step;
@@ -1087,13 +1261,27 @@ export class Lander {
     if (this.buildJob && this.buildJob.next().done) this.buildJob = null;
     const body = this.body;
     const qm = this.bodyQuat(_q);
-    this.up.copy(this.siteB).applyQuaternion(qm);
+    if (this.cfg.terrain && this.state === 'descent') {
+      if (!this.ready) this.prepareTerrain(dt);
+      if (this.state === 'off') return;
+      this.siteNow.lerp(this.siteB, 1 - Math.exp(-dt * 2)).normalize();
+    } else {
+      this.siteNow.copy(this.siteB);
+    }
+    this.bodyQuat(qm);
+    this.up.copy(this.siteNow).applyQuaternion(qm);
     // east, up, south of the site in the world
     const east = _v.set(0, 1, 0).applyQuaternion(qm).cross(this.up).normalize();
     const south = _w.crossVectors(east, this.up);
     this.basis.setFromRotationMatrix(_m.makeBasis(east, this.up, south));
+    if (this.heading) this.basis.multiply(_q2.setFromAxisAngle(_y, -this.heading));
 
-    const base = this.ready ? this.hGround : this.hSite;
+    let base = this.ready ? this.hGround : this.hSite;
+    if (this.cfg.terrain) {
+      // the ground's height gets finer on the way down: no jolts from it
+      this.baseNow = this.baseNow === null || this.state !== 'descent' ? base : THREE.MathUtils.lerp(base, this.baseNow, Math.exp(-dt * 2.5));
+      base = this.baseNow;
+    }
     const ground = base + CLEAR;
     if (this.state === 'descent') {
       // Only once the ground is ready does the ship come all the way down
@@ -1114,7 +1302,7 @@ export class Lander {
       this.legK = 1;
     } else if (this.state === 'ascent') {
       // up past the air (Mars) or a few tens of kilometres (the Moon), then free again
-      this.t = Math.min(1, this.t + dt / (this.cfg.atmo ? 10 : 7));
+      this.t = Math.min(1, this.t + dt / (this.cfg.terrain ? 14 : this.cfg.atmo ? 10 : 7));
       const k = this.t * this.t;
       this.alt = this.hSite + Math.exp(THREE.MathUtils.lerp(Math.log(CLEAR), Math.log(this.cfg.ascent), k));
       this.legK = smooth(150, 30, this.alt - this.hSite);
@@ -1132,9 +1320,19 @@ export class Lander {
     const atmo = this.cfg.atmo;
     // the streaks of space dust (fx.js) show speed against the stars; over the ground they only confuse
     const fx = this.game.fx;
-    if (fx && fx.dust) fx.dust.visible = this.state === 'off';
+    if (fx && fx.dust) fx.dust.visible = this.state === 'off' && this.sim.flight.share < 0.02;
     if (this.state === 'off') {
       this.dome.visible = false;
+      // flying low over the Earth, the ship's shadow runs over the ground
+      const low = this.sim.flight.overGround() < 400;
+      if (low && !this.hullCasts) {
+        this.hullCasts = true;
+        this.hullShadows();
+      }
+      if (low || MOON_SHADOW.uShOn.value > 0) {
+        this.up.copy(this.sim.flight.up);
+        this.renderShadow(low);
+      }
       return;
     }
     const sim = this.sim;
@@ -1145,6 +1343,11 @@ export class Lander {
     this.group.quaternion.copy(this.basis);
     this.group.visible = this.patches.length > 0 || !!atmo;
     this.updateLegs();
+    if (this.cfg.terrain) {
+      this.sunLocal.copy(sim.toSun).applyQuaternion(_q.copy(this.basis).invert());
+      this.renderShadow(this.state === 'landed' || this.alt - this.hSite < 400);
+      return;
+    }
     if (!this.group.visible) return;
     this.group.updateMatrixWorld(true);
     _q.copy(this.basis).invert();
@@ -1188,7 +1391,7 @@ export class Lander {
       u.uCam.value.copy(cam);
     });
     this.updateShadows(sun);
-    this.renderShadow();
+    this.renderShadow((this.state === 'landed' || (this.state === 'descent' && this.alt - this.hSite < 400)) && this.patches.length > 0);
   }
 
   // After realSim has lit the ship: on Mars the sunlight comes through the dust, and the sky lights the rest
@@ -1251,16 +1454,19 @@ export class Lander {
       if (prev) prev(renderer, sc, camera, target);
       if (camera !== this.shCam && MOON_SHADOW.uShOn.value > 0) MOON_SHADOW.uShFromView.value.multiplyMatrices(this.shVP, camera.matrixWorld);
     };
+    // The Earth's ground is drawn with the true solar system: its camera looks as the game's does, only in other units
+    this.sim.scene.onBeforeRender = () => {
+      if (MOON_SHADOW.uShOn.value > 0) MOON_SHADOW.uShFromView.value.multiplyMatrices(this.shVP, this.game.camera.matrixWorld);
+    };
   }
 
-  renderShadow() {
+  renderShadow(on) {
     const sim = this.sim;
     const g = this.game;
     const ship = g.ship;
     const sun = sim.toSun;
-    const on = this.state === 'landed' || (this.state === 'descent' && this.alt - this.hSite < 400);
     // the Sun's height over the site's horizon
-    if (!on || this.patches.length === 0 || sun.dot(this.up) < 0.003) {
+    if (!on || sun.dot(this.up) < 0.003) {
       MOON_SHADOW.uShOn.value = 0;
       return;
     }
@@ -1312,6 +1518,15 @@ export class Lander {
   // The ground's own traced shade (0 dark, 1 in the Sun) at a point in the ship's metres
   shadeAt(x, z) {
     if (!this.ready) return 1;
+    if (this.cfg.terrain) {
+      // a hill between here and the Sun
+      const sun = this.sunLocal;
+      const flat = Math.max(Math.hypot(sun.x, sun.z), 1e-6);
+      const h0 = this.heightAt(x, z) + 1;
+      let best = -1;
+      for (let t = 4; t < 12000; t *= 1.25) best = Math.max(best, (this.heightAt(x + (sun.x / flat) * t, z + (sun.z / flat) * t) - h0) / t);
+      return smooth(-0.006, 0.006, sun.y / flat - best);
+    }
     let s = 1;
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const P = this.patches[i];
@@ -1326,8 +1541,9 @@ export class Lander {
   }
 
   // Up and away: the ground goes, the ship is the realistic mode's own again
-  finish() {
+  finish(text = 'Im Orbit', kind = 'info') {
     this.state = 'off';
+    this.sim.terrain.focus = null;
     MOON_SHADOW.uShOn.value = 0;
     this.group.visible = false;
     this.dome.visible = false;
@@ -1338,10 +1554,16 @@ export class Lander {
     this.disposePatches();
     this.ready = false;
     this.sunT = null;
-    this.game.hud.toast('Im Orbit', 'info');
+    this.game.hud.toast(text, kind);
   }
 
   // ----- for the astronaut (eva.js): ground under a point in the ship's own metres ----------------------
+
+  // The roof of a house at a point, as groundUnderShip gives the ground (Earth); -Infinity: none
+  roofUnderShip(x, z) {
+    if (!this.cfg.terrain) return -Infinity;
+    return this.sim.city.roofAt(...this.latLon(x, z)) - this.alt;
+  }
 
   groundUnderShip(x, z) {
     return this.heightAt(x, z) - this.alt;

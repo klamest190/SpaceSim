@@ -4,6 +4,7 @@ import {
   ATMOSPHERE_FRAGMENT, RING_FRAGMENT, SUN_FRAGMENT, MULTI_SCAT_FRAGMENT
 } from './planetShaders';
 import { loadSettings } from './save';
+import { bakeAirLut } from './trueAir';
 
 // Testing aid: ?bake=0.25 bakes the surface maps at a quarter of the resolution (software renderers)
 const BAKE_SCALE = THREE.MathUtils.clamp(Number(new URLSearchParams(window.location.search).get('bake')) || 1, 0.03125, 1);
@@ -429,7 +430,15 @@ export class PlanetBody {
     }
     if (atmo) {
       // The table is in shell-relative terms, so a body of another size can share it
-      u.uMultiScat.value = su ? su.uMultiScat.value : bakeMultiScatter(renderer, u, atmo, atmo.mieCol ? { MIE_TINT: '' } : {});
+      if (atmo.trueAir) {
+        const air = bakeAirLut(renderer, u, atmo);
+        u.uAirLut = { value: air.texture };
+        this.air = air.data;
+        atmoDefines.TRUE_AIR = '';
+        defines.POLAR_CAPS = '';
+        u.uPolarOnly = { value: 0 };
+        u.uCloudShell = { value: 1 };
+      } else u.uMultiScat.value = su ? su.uMultiScat.value : bakeMultiScatter(renderer, u, atmo, atmo.mieCol ? { MIE_TINT: '' } : {});
       atmoDefines.MULTI_SCAT = '';
       if (atmo.ozone) atmoDefines.OZONE = '';
       if (atmo.airglow) atmoDefines.AIRGLOW = '';
