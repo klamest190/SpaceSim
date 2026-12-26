@@ -452,8 +452,7 @@ export class RealCrafts {
     if (this.docked) {
       ship.velocity.set(0, 0, 0);
       ship.throttle = 0;
-      ship.rotationSpeed.pitch = ship.rotationSpeed.yaw = ship.rotationSpeed.roll = 0;
-      ship.stick.x = ship.stick.y = 0;
+      ship.stopTurning();
       ship.quaternion.copy(this.docked.craft.quat).multiply(this.docked.rel);
       ship.mesh.quaternion.copy(ship.quaternion);
       return;

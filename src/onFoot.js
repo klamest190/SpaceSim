@@ -127,6 +127,8 @@ export class OnFoot {
       state = danger ? 'danger' : ship.autopilotActive || (Math.abs(ship.throttle) < 0.01 && !ship.boosting) ? 'ready' : 'moving';
       if (state === 'ready' && g.real && g.real.lander.state === 'landed') state = 'out';
     }
+    // hovering by hand (lowFlight.js) E moves the ship sideways, whatever the throttle
+    if (state === 'ready' && ship.airMode) state = 'moving';
     controls.seatPrompt = state === 'ready' || state === 'out';
     if (state === this.standState) return;
     this.standState = state;
@@ -135,7 +137,7 @@ export class OnFoot {
     // E only gets you up at rest (in flight it strafes); U always does
     this.standEl.innerHTML = state === 'out' ? '<span class="key">E</span>Aussteigen <small>· U Aufstehen</small>'
       : state === 'ready' ? '<span class="key">E</span>Aufstehen'
-      : state === 'moving' ? '<span class="key">U</span>Aufstehen <small>· E bei Schub 0</small>'
+      : state === 'moving' ? `<span class="key">U</span>Aufstehen${ship.airMode ? '' : ' <small>· E bei Schub 0</small>'}`
         : state === 'danger' ? '<span class="key">U</span>Aufstehen <small>· Feinde in der Nähe!</small>' : '';
   }
 

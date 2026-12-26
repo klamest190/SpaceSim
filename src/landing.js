@@ -1,12 +1,17 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { controls } from './controls';
 import { dirOf } from './earthTerrain';
+import { DRIFT_MS, LowFlight, SOFT_MS, STEEP } from './lowFlight';
 import { MOON_SHADOW, SHADOW_GLSL, SHADOW_LAYER, patchMoonShadow } from './moonShadow';
 
-// Landing on the Moon, on Mars or on Earth (realistic mode, L when close enough) and the ground you then walk on.
+// Landing on the Earth, the Moon, Mars, Mercury and the larger icy and rocky worlds (realistic mode, L when close
+// enough) and the ground you then walk on. The autopilot comes down by itself; below 5 km the pilot can take over
+// with Space (state 'hand', flown by lowFlight.js; over the Earth earthFlight.js), hover about and set the ship down
+// wherever the ground is level enough, and lift off by hand the same way.
 //
 // Earth's ground is streamed and drawn by earthTerrain.js whether one lands or not; here only a dry, level spot on it
-// is picked and the ship set down there. What follows is the Moon and Mars:
+// is picked and the ship set down there. What follows is all the others:
 //
 // Under the ship a piece of the true body is built at full scale: the lie of the land from a laser altimeter's
 // height map (the Moon: LRO LOLA, about 10 km a pixel; Mars: MGS MOLA, about 7 km a pixel), its colour from the
@@ -117,6 +122,78 @@ const BODIES = {
     ],
   },
 };
+
+// The smaller and the farther worlds share the Moon's way of building. Only Mercury has a height map here; the others'
+// lie of the land is made up, in keeping with what their pictures show: craters (density), hills (their height
+// against Mars's), ridges (m: the double ridges of Europa, the folds of Enceladus and Io).
+const PATCHES_SMALL = [
+  { half: 16000, n: 361, minCell: 380, minWl: 400, trace: 18000, fade: true },
+  { half: 4000, n: 401, minCell: 130, minWl: 60, trace: 9000 },
+  { half: 800, n: 501, minCell: 16, minWl: 12, trace: 2500 },
+  { half: 120, n: 481, minCell: 6, minWl: 2, trace: 2500 },
+];
+const G_TEXT = (g) => `${(g / 9.81).toLocaleString('de-DE', { maximumFractionDigits: g < 0.5 ? 3 : 2 })} g`;
+
+function world(name, label, dative, surface, Rkm, gravity, o) {
+  BODIES[name] = {
+    label, dative, surface: `${surface}OBERFLÄCHE`, R: Rkm * 1000, gravity, ascent: 25000,
+    colorUrl: `/maps/${name.toLowerCase()}.jpg`,
+    patches: PATCHES_SMALL,
+    craterDensity: () => o.density,
+    lunar: o.ice ? [0.7, 0.62] : [1.3, 0.34],
+    rockTint: o.ice ? [1.1, 1.1, 1.12] : [1.35, 1.32, 1.3],
+    standText: `Du stehst auf ${dative}. Schwere: ${G_TEXT(gravity)}. Leertaste hüpft, halten zündet das Boost-Pack.`,
+    hills: 0.2, ridges: 0, tint: [1, 1, 1],
+    ...o,
+  };
+}
+world('Mercury', 'Merkur', 'dem Merkur', 'MERKUR', 2439.4, 3.7, {
+  heightUrl: '/maps/mercury_height.png', height: BODIES.Moon.height, patches: BODIES.Moon.patches,
+  density: 0.95, tint: [1, 0.93, 0.84], dust: 0x857a6c,
+  places: [['Caloris-Becken', 30.5, 170.2, 775], ['Rachmaninoff', 27.6, 57.6, 145], ['Hokusai', 57.8, 16.8, 50], ['Raditladi', 27, 119, 130]],
+});
+world('Ceres', 'Ceres', 'Ceres', 'CERES-', 469.7, 0.284, {
+  density: 0.9, hills: 0.5, tint: [0.92, 0.9, 0.86], dust: 0x74706a,
+  places: [['Occator (helle Salzflecken)', 19.8, -120.7, 46], ['Ahuna Mons', -10.5, -44, 12], ['Kerwan', -10.8, 124, 142]],
+});
+world('Io', 'Io', 'Io', 'IO-', 1821.6, 1.796, {
+  density: 0, hills: 0.25, ridges: 9, tint: [1.04, 0.95, 1.1], dust: 0xb8a458,
+  places: [['Loki Patera', 13, 51.2, 100], ['Pele', -18.7, 104.7, 150], ['Prometheus', -1.5, -153.9, 60]],
+});
+world('Europa', 'Europa', 'Europa', 'EUROPA-', 1560.8, 1.314, {
+  ice: true, density: 0.05, hills: 0.1, ridges: 60, tint: [1, 0.96, 0.88], bright: 1.3, dust: 0xc8c0b0,
+  places: [['Pwyll', -25.2, 88.6, 20], ['Conamara Chaos', 9.7, 87.3, 60]],
+});
+world('Ganymede', 'Ganymed', 'Ganymed', 'GANYMED-', 2634.1, 1.428, {
+  ice: true, density: 0.55, hills: 0.25, ridges: 45, grey: true, tint: [1, 0.95, 0.88], bright: 1.3, dust: 0x9a948a,
+  places: [['Osiris', -38, -166.4, 55], ['Galileo Regio', 35.6, -137.6, 1600]],
+});
+world('Callisto', 'Kallisto', 'Kallisto', 'KALLISTO-', 2410.3, 1.235, {
+  ice: true, density: 1, hills: 0.35, grey: true, tint: [1, 0.92, 0.82], bright: 2.4, dust: 0x7a7064,
+  places: [['Valhalla', 14.7, -56, 1500], ['Asgard', 32, -139.9, 800]],
+});
+world('Enceladus', 'Enceladus', 'Enceladus', 'ENCELADUS-', 252.1, 0.113, {
+  ice: true, density: 0.12, hills: 0.25, ridges: 50, tint: [0.97, 0.99, 1], grey: true, bright: 1.6, dust: 0xe4e8ec,
+  places: [['Tigerstreifen (Südpol)', -85, 0, 70]],
+});
+world('Tethys', 'Tethys', 'Tethys', 'TETHYS-', 531.1, 0.146, {
+  ice: true, density: 1, hills: 0.35, bright: 1.35, dust: 0xd0d0cc, places: [['Odysseus', 32.8, -128.9, 220]],
+});
+world('Dione', 'Dione', 'Dione', 'DIONE-', 561.4, 0.232, { ice: true, density: 0.9, hills: 0.3, ridges: 20, bright: 1.2, dust: 0xc4c4c0, places: [] });
+world('Rhea', 'Rhea', 'Rhea', 'RHEA-', 763.8, 0.264, {
+  ice: true, density: 1, hills: 0.35, bright: 1.2, dust: 0xc4c2bc, places: [['Inktomi', -14.1, -112.1, 25]],
+});
+world('Iapetus', 'Iapetus', 'Iapetus', 'IAPETUS-', 734.5, 0.223, { ice: true, density: 1, hills: 0.5, bright: 2, tint: [1, 0.95, 0.88], dust: 0x8a8070, places: [] });
+world('Pluto', 'Pluto', 'Pluto', 'PLUTO-', 1188.3, 0.62, {
+  ice: true, density: 0.3, hills: 0.3, ridges: 12, bright: 1.5, dust: 0xc8b49c, places: [['Sputnik Planitia', 25, 175, 500]],
+});
+world('Charon', 'Charon', 'Charon', 'CHARON-', 606, 0.288, {
+  ice: true, density: 0.8, hills: 0.4, tint: [0.96, 0.92, 0.88], dust: 0x8c8680, places: [['Mordor Macula', 75, 0, 240]],
+});
+
+const PADS = [[0, 0], [-2.6, -3.2], [2.6, -3.2], [-2.6, 6], [2.6, 6]];   // the legs, in the ship's metres
+const HAND_KM = 5;            // the pilot may take over below this height (km)
+const AWAY_KM = 7;            // and above this the ship is free again
 
 // ----- hashing and noise (plain integer hashes: the same numbers every landing at the same spot) --------------
 
@@ -254,6 +331,7 @@ uniform vec3 uEarth;
 uniform float uEarthI;
 uniform vec3 uCam;
 uniform float uHole;
+uniform vec2 uHoleC;
 uniform vec2 uLunar;
 uniform float uR;
 #ifdef ATMO
@@ -294,7 +372,7 @@ vec2 grain(vec2 p) {
 }
 void main() {
   #include <logdepthbuf_fragment>
-  if (uHole > 0.0 && max(abs(vP.x), abs(vP.z)) < uHole) discard;
+  if (uHole > 0.0 && max(abs(vP.x - uHoleC.x), abs(vP.z - uHoleC.y)) < uHole) discard;
   vec3 n = normalize(vN);
   vec3 toCam = uCam - vP;
   float dist = length(toCam);
@@ -393,6 +471,9 @@ const _m = new THREE.Matrix4();
 const _c = new THREE.Color();
 const _q2 = new THREE.Quaternion();
 const _y = new THREE.Vector3(0, 1, 0);
+const _p = new THREE.Vector3();
+const _n = new THREE.Vector3();
+const _o = {};
 
 // Named places of the Earth: [name, latitude, longitude, reach (km)] (also the travel list, earthTour.js)
 export const EARTH_PLACES = BODIES.Earth.places;
@@ -403,7 +484,16 @@ export class Lander {
     this.game = sim.game;
     this.km = km;
     this.l2r = l2r;
-    this.state = 'off';          // 'descent' | 'landed' | 'ascent'
+    this.state = 'off';          // 'descent' | 'landed' | 'ascent' | 'hand'
+    this.px = this.pz = 0;       // where the ship is, east and south of the site (m); its height is alt
+    this.yaw = 0;                // landed by hand: the nose's bearing in the site's frame
+    this.low = new LowFlight();
+    this.handVel = new THREE.Vector3();   // m/s over the ground, world axes
+    this.spinVec = new THREE.Vector3();   // the body's turn (rad/s, world)
+    this.byHand = false;
+    this.settle = 1;             // just set down: 0..1 while the ship levels out on its legs
+    this.noGround = '';
+    this.rockSite = [];
     this.group = new THREE.Group();
     this.group.scale.setScalar(UNIT);
     this.group.visible = false;
@@ -446,7 +536,7 @@ export class Lander {
     const uniforms = {
       uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunI: { value: 2.2 },
       uEarth: { value: new THREE.Vector3(0, 1, 0) }, uEarthI: { value: 0 },
-      uCam: { value: new THREE.Vector3() }, uHole: { value: hole },
+      uCam: { value: new THREE.Vector3() }, uHole: { value: hole }, uHoleC: { value: new THREE.Vector2() },
       uLunar: { value: new THREE.Vector2(c.lunar[0], c.lunar[1]) },
       uR: { value: c.R },
       ...MOON_SHADOW,
@@ -536,6 +626,10 @@ export class Lander {
       this.liftOff();
       return true;
     }
+    if (this.state === 'hand') {
+      this.handBack();
+      return true;
+    }
     if (this.state !== 'off') return true;
     if (this.canLand()) {
       this.land(this.candidate());
@@ -562,6 +656,9 @@ export class Lander {
     this.lon = lon;
     this.siteNow.copy(this.siteB);
     this.heading = 0;
+    this.px = this.pz = this.yaw = 0;
+    this.byHand = false;
+    this.tapsSeen = controls.liftTaps || 0;
     if (this.cfg.terrain && !this.pickLand()) return;
     this.state = 'descent';
     this.startAlt = this.altitudeKm() * 1000;
@@ -578,7 +675,7 @@ export class Lander {
     }
     const name = body.name;
     if (!this.maps[name]) {
-      this.mapsLoading[name] = this.mapsLoading[name] || Promise.all([loadPixels(this.cfg.heightUrl), loadPixels(this.cfg.colorUrl)]);
+      this.mapsLoading[name] = this.mapsLoading[name] || Promise.all([this.cfg.heightUrl ? loadPixels(this.cfg.heightUrl) : null, loadPixels(this.cfg.colorUrl)]);
       try {
         const [height, color] = await this.mapsLoading[name];
         this.maps[name] = { height, color };
@@ -722,8 +819,7 @@ export class Lander {
     const z = T.lastZ;
     if (settled && this.refined && (z >= 19 || (this.waited > 25 && z >= 8))) {
       this.siteNow.copy(this.siteB);
-      const pads = [[0, 0], [-2.6, -3.2], [2.6, -3.2], [-2.6, 6], [2.6, 6]];
-      this.hGround = Math.max(...pads.map(([x, zz]) => this.heightAt(x, zz)));
+      this.hGround = this.standHeight();
       this.hSite = this.hGround;
       this.rockList = [];
       this.ready = true;
@@ -733,6 +829,9 @@ export class Lander {
   }
 
   liftOff() {
+    this.byHand = false;
+    this.fromQuat = this.game.ship.quaternion.clone();
+    this.hSite = this.hGround;
     this.state = 'ascent';
     this.t = 0;
     this.fromAlt = this.alt;
@@ -742,13 +841,14 @@ export class Lander {
   // Latitude and longitude, and the named place the site lies in (the smallest that holds it)
   placeName() {
     const d = (r) => Math.abs(r * THREE.MathUtils.RAD2DEG).toFixed(1).replace('.', ',');
-    const at = `${d(this.lat)}° ${this.lat >= 0 ? 'N' : 'S'} · ${d(this.lon)}° ${this.lon >= 0 ? 'O' : 'W'}`;
+    const [lat, lon] = this.latLon(this.px, this.pz);
+    const at = `${d(lat)}° ${lat >= 0 ? 'N' : 'S'} · ${d(lon)}° ${lon >= 0 ? 'O' : 'W'}`;
     const R = this.cfg.R / 1000;
     let best = null;
     let bestR = Infinity;
     for (const [name, la, lo, r] of this.cfg.places || []) {
       const p1 = la * THREE.MathUtils.DEG2RAD, l1 = lo * THREE.MathUtils.DEG2RAD;
-      const c = Math.sin(this.lat) * Math.sin(p1) + Math.cos(this.lat) * Math.cos(p1) * Math.cos(this.lon - l1);
+      const c = Math.sin(lat) * Math.sin(p1) + Math.cos(lat) * Math.cos(p1) * Math.cos(lon - l1);
       const km = Math.acos(THREE.MathUtils.clamp(c, -1, 1)) * R;
       if (km < r && r < bestR) {
         best = name;
@@ -781,13 +881,18 @@ export class Lander {
 
   macroHeight(x, z) {
     const [lat, lon] = this.latLon(x, z);
-    return this.cfg.height(this.mapSet.height, lat, lon);
+    return this.cfg.height ? this.cfg.height(this.mapSet.height, lat, lon) : 0;
   }
 
   macroAlbedo(x, z) {
     const [lat, lon] = this.latLon(x, z);
     const m = this.mapSet.color;
-    return [sampleMap(m, lat, lon, 0) / 255, sampleMap(m, lat, lon, 1) / 255, sampleMap(m, lat, lon, 2) / 255];
+    const a = [sampleMap(m, lat, lon, 0) / 255, sampleMap(m, lat, lon, 1) / 255, sampleMap(m, lat, lon, 2) / 255];
+    const t = this.cfg.tint;
+    if (!t) return a;
+    if (this.cfg.grey) a[0] = a[1] = a[2] = (a[0] + a[1] + a[2]) / 3;
+    const k = this.cfg.bright || 1;
+    return [a[0] * t[0] * k, a[1] * t[1] * k, a[2] * t[2] * k];
   }
 
   // Height (m over the mean radius) and brightness at a point, with craters down to minCell; on Mars also hills
@@ -827,6 +932,20 @@ export class Lander {
     } else {
       // the regolith's slow roll
       h += (valueNoise(x / 900, z / 900, this.seed + 1) - 0.5) * 14 + (valueNoise(x / 210, z / 210, this.seed + 2) - 0.5) * 3.2;
+      const { hills, ridges } = this.cfg;
+      if (hills) {
+        for (let wl = 3200, o = 0; wl >= (P.minWl || P.minCell * 0.6); wl *= 0.5, o++) {
+          h += (valueNoise(x / wl, z / wl, this.seed + 20 + o) - 0.5) * 0.3 * wl ** 0.7 * hills;
+        }
+      }
+      if (ridges) {
+        // long ridges, in pairs with a groove between them, crossing at random
+        for (let i = 0; i < 2; i++) {
+          const wl = i ? 700 : 2600;
+          const d = Math.abs(valueNoise((x + z * (i ? 0.7 : -0.4)) / wl, (z - x * (i ? 0.7 : -0.4)) / (wl * 3.5), this.seed + 60 + i) - 0.5);
+          h += ridges * (i ? 0.25 : 1) * (Math.exp(-((d / 0.05) ** 2)) - 0.55 * Math.exp(-((d / 0.014) ** 2)));
+        }
+      }
     }
     for (let L = 0; L < LAYERS.length; L++) {
       const { cell, p } = LAYERS[L];
@@ -878,68 +997,123 @@ export class Lander {
   // Builds the patches a few rows a frame (a generator: next() each frame until done)
   *buildAll() {
     this.disposePatches();
-    const s = { h: 0, bright: 0, sand: 0 };
-    const PATCHES = this.cfg.patches;
-    for (let pi = 0; pi < PATCHES.length; pi++) {
-      const P = PATCHES[pi];
-      const n = P.n, half = P.half, step = (2 * half) / (n - 1);
-      const pos = new Float32Array(n * n * 3);
-      const col = new Float32Array(n * n * 3);
-      const heights = new Float32Array(n * n);
-      const shadow = new Float32Array(n * n).fill(1);
-      for (let r = 0; r < n; r++) {
-        const z = -half + r * step;
-        for (let c = 0; c < n; c++) {
-          const x = -half + c * step;
-          this.sample(x, z, P, s);
-          let h = s.h;
-          // The outermost patch fades into the body of the backdrop at its edge
-          if (P.fade) h *= 1 - smooth(0.55, 0.97, Math.max(Math.abs(x), Math.abs(z)) / half);
-          h -= (x * x + z * z) / (2 * this.R);
-          const k = r * n + c;
-          heights[k] = h;
-          // a skirt round the finer patches, hiding any crack against the coarser one beneath
-          const edge = !P.fade && (r === 0 || c === 0 || r === n - 1 || c === n - 1);
-          pos[k * 3] = x;
-          pos[k * 3 + 1] = h - (edge ? step * 2 : 0);
-          pos[k * 3 + 2] = z;
-          this.groundColor(x, z, s, col, k);
-        }
-        if (r % 24 === 23) yield;
-      }
-      const idx = new Uint32Array((n - 1) * (n - 1) * 6);
-      let q = 0;
-      for (let r = 0; r < n - 1; r++) {
-        for (let c = 0; c < n - 1; c++) {
-          const a = r * n + c, b = a + 1, d = a + n, e = d + 1;
-          idx[q++] = a; idx[q++] = d; idx[q++] = b;
-          idx[q++] = b; idx[q++] = d; idx[q++] = e;
-        }
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      geo.setAttribute('aShadow', new THREE.BufferAttribute(shadow, 1));
-      geo.setIndex(new THREE.BufferAttribute(idx, 1));
-      geo.computeVertexNormals();
-      const next = PATCHES[pi + 1];
-      const mat = this.material(next ? next.half - step * 0.5 : 0);
-      // the coarser patch yields where they overlap
-      mat.polygonOffset = true;
-      mat.polygonOffsetFactor = 2 * (PATCHES.length - pi);
-      mat.polygonOffsetUnits = 2 * (PATCHES.length - pi);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.frustumCulled = false;
-      this.group.add(mesh);
-      this.patches.push({ ...P, step, heights, mesh, shadow });
+    for (let pi = 0; pi < this.cfg.patches.length; pi++) {
+      this.patches.push(yield* this.buildPatch(pi, 0, 0));
       yield;
     }
+    this.linkPatches();
     this.buildRocks();
-    // The ship stands on its highest pad
-    const pads = [[0, 0], [-2.6, -3.2], [2.6, -3.2], [-2.6, 6], [2.6, 6]];
-    this.hGround = Math.max(...pads.map(([x, z]) => this.heightAt(x, z)));
+    this.hGround = this.standHeight();
     this.ready = true;
     this.shadowSun = null;
+  }
+
+  // The highest of the ship's pads where it is (site metres)
+  standHeight() {
+    return Math.max(...PADS.map(([x, z]) => this.heightAt(...this.toSite(x, z))));
+  }
+
+  // A place in the ship's own metres (right, back) to the site's (east, south)
+  toSite(x, z) {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+    return [this.px + x * c - z * s, this.pz + x * s + z * c];
+  }
+
+  // One patch round (cx, cz)
+  *buildPatch(pi, cx, cz) {
+    const s = { h: 0, bright: 0, sand: 0 };
+    const PATCHES = this.cfg.patches;
+    const P = PATCHES[pi];
+    const old = this.patches[pi];
+    const n = P.n, half = P.half, step = (2 * half) / (n - 1);
+    const pos = new Float32Array(n * n * 3);
+    const col = new Float32Array(n * n * 3);
+    const heights = new Float32Array(n * n);
+    const shadow = new Float32Array(n * n).fill(1);
+    for (let r = 0; r < n; r++) {
+      const z = cz - half + r * step;
+      for (let c = 0; c < n; c++) {
+        const x = cx - half + c * step;
+        this.sample(x, z, P, s);
+        let h = s.h;
+        // The outermost patch fades into the body of the backdrop at its edge
+        if (P.fade) h *= 1 - smooth(0.55, 0.97, Math.max(Math.abs(x), Math.abs(z)) / half);
+        h -= (x * x + z * z) / (2 * this.R);
+        const k = r * n + c;
+        heights[k] = h;
+        // a skirt round the finer patches, hiding any crack against the coarser one beneath
+        const edge = !P.fade && (r === 0 || c === 0 || r === n - 1 || c === n - 1);
+        pos[k * 3] = x;
+        pos[k * 3 + 1] = h - (edge ? step * 2 : 0);
+        pos[k * 3 + 2] = z;
+        this.groundColor(x, z, s, col, k);
+        if (old) shadow[k] = this.shadeSite(x, z);
+      }
+      if (r % 24 === 23) yield;
+    }
+    const idx = new Uint32Array((n - 1) * (n - 1) * 6);
+    let q = 0;
+    for (let r = 0; r < n - 1; r++) {
+      for (let c = 0; c < n - 1; c++) {
+        const a = r * n + c, b = a + 1, d = a + n, e = d + 1;
+        idx[q++] = a; idx[q++] = d; idx[q++] = b;
+        idx[q++] = b; idx[q++] = d; idx[q++] = e;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('aShadow', new THREE.BufferAttribute(shadow, 1));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeVertexNormals();
+    const next = PATCHES[pi + 1];
+    const mat = this.material(next ? next.half - step * 0.5 : 0);
+    // the coarser patch yields where they overlap
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = 2 * (PATCHES.length - pi);
+    mat.polygonOffsetUnits = 2 * (PATCHES.length - pi);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    return { ...P, cx, cz, step, heights, mesh, shadow };
+  }
+
+  // The finer patches keep up with a ship flown by hand, one at a time, the coarse ones first
+  followPatches(dt) {
+    if (!this.ready || this.cfg.terrain) return;
+    if (!this.followJob) {
+      const landed = this.state === 'landed';
+      for (let pi = 1; pi < this.patches.length; pi++) {
+        const P = this.patches[pi];
+        if (Math.max(Math.abs(this.px - P.cx), Math.abs(this.pz - P.cz)) < P.half * (landed ? 0.2 : 0.35) || this.over > P.half * 6) continue;
+        // a little ahead of where it is going
+        const v = _p.copy(this.handVel).applyQuaternion(_q2.copy(this.basis).invert()).multiplyScalar(landed ? 0 : 0.9).clampLength(0, P.half * 0.4);
+        const grid = this.patches[pi - 1].step;
+        this.followAt = pi;
+        this.followJob = this.buildPatch(pi, Math.round((this.px + v.x) / grid) * grid, Math.round((this.pz + v.z) / grid) * grid);
+        break;
+      }
+      if (!this.followJob) return;
+    }
+    const step = this.followJob.next();
+    if (!step.done) return;
+    this.followJob = null;
+    const pi = this.followAt;
+    const old = this.patches[pi];
+    this.group.remove(old.mesh);
+    old.mesh.geometry.dispose();
+    old.mesh.material.dispose();
+    this.patches[pi] = step.value;
+    this.linkPatches();
+    this.shadowSun = null;
+  }
+
+  // Everyone's hole lies under the next finer patch
+  linkPatches() {
+    this.patches.forEach((P, i) => {
+      const next = this.patches[i + 1];
+      if (next) P.mesh.material.uniforms.uHoleC.value.set(next.cx, next.cz);
+      if (P.mesh.parent !== this.group) this.group.add(P.mesh);
+    });
   }
 
   disposePatches() {
@@ -965,7 +1139,7 @@ export class Lander {
     }
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const P = this.patches[i];
-      const u = (x + P.half) / P.step, v = (z + P.half) / P.step;
+      const u = (x - P.cx + P.half) / P.step, v = (z - P.cz + P.half) / P.step;
       if (u < 0 || v < 0 || u > P.n - 1.001 || v > P.n - 1.001) continue;
       const c = Math.floor(u), r = Math.floor(v);
       const fx = u - c, fz = v - r;
@@ -997,7 +1171,7 @@ export class Lander {
     const c = new THREE.Color();
     const tint = this.cfg.rockTint;
     let n = 0;
-    this.rockList = [];
+    this.rockSite = [];
     for (let i = 0; i < N * 3 && n < N; i++) {
       const r = 14 + 900 * hash3(i, 1, this.seed + 900) ** 1.7;
       const a = hash3(i, 2, this.seed + 900) * Math.PI * 2;
@@ -1012,7 +1186,7 @@ export class Lander {
       const shade = mars ? 0.75 + 0.35 * hash3(i, 9, this.seed) : 1;
       c.setRGB(alb[0] * tint[0] * shade, alb[1] * tint[1] * shade, alb[2] * tint[2] * shade, THREE.SRGBColorSpace);
       // the bigger ones stop a walker
-      if (size > 0.3) this.rockList.push([x, z, size * 0.95]);
+      if (size > 0.3) this.rockSite.push([x, z, size * 0.95]);
       rocks.setColorAt(n, c);
       n++;
     }
@@ -1020,6 +1194,25 @@ export class Lander {
     rocks.frustumCulled = false;
     this.rocks = rocks;
     this.group.add(rocks);
+    this.placeRocks();
+  }
+
+  // The boulders as the walker meets them, in the landed ship's metres; none is left under the ship
+  placeRocks() {
+    this.rockList = [];
+    if (!this.rocks) return;
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+    for (let i = 0; i < this.rocks.count; i++) {
+      this.rocks.getMatrixAt(i, _m);
+      const dx = _m.elements[12] - this.px, dz = _m.elements[14] - this.pz;
+      if (dx * dx + dz * dz > 100) continue;
+      this.rocks.setMatrixAt(i, _m.makeScale(0, 0, 0));
+      this.rocks.instanceMatrix.needsUpdate = true;
+    }
+    this.rockSite.forEach(([x, z, r]) => {
+      const dx = x - this.px, dz = z - this.pz;
+      if (dx * dx + dz * dz > 100) this.rockList.push([dx * c + dz * s, -dx * s + dz * c, r]);
+    });
   }
 
   // ----- the sky (Mars) ----------------------------------------------------------------------------
@@ -1139,6 +1332,11 @@ export class Lander {
     return smooth(0.015, 0.25, Math.exp(-(this.camH || 0) / this.cfg.atmo.H));
   }
 
+  // Out where the Sun is weak the eye has opened up: snow still looks like snow
+  farEye() {
+    return this.body.name === 'Moon' ? 1 : Math.max(1, Math.max(this.e0k, 0.02) ** -0.7);
+  }
+
   // The Sun's glare on the eye and the canopy (glare.js): dimmed with the beam through the dust
   glareScale() {
     const air = this.airShare();
@@ -1176,7 +1374,7 @@ export class Lander {
         if (sun.y < -0.01) {
           out[k] = 0;
         } else {
-          const x = -P.half + (k % n) * P.step, z = -P.half + Math.floor(k / n) * P.step;
+          const x = P.cx - P.half + (k % n) * P.step, z = P.cz - P.half + Math.floor(k / n) * P.step;
           const h0 = P.heights[k] + 0.3;
           let best = -1e9;
           for (let t = P.step * 0.8; t < P.trace; t *= 1.13) {
@@ -1242,16 +1440,249 @@ export class Lander {
   // ----- each frame -------------------------------------------------------------------------------------
 
   // Before the ship moves: it does not, while landing, landed or lifting off
-  beforeShip() {
+  beforeShip(share) {
     const ship = this.game.ship;
+    if (this.state === 'hand') {
+      this.low.hold(ship, share);
+      return;
+    }
+    // Space takes over or lifts off here: the guns stay safed
+    ship.dockingMode = true;
     ship.velocity.set(0, 0, 0);
     ship.throttle = 0;
     ship.boosting = false;
-    ship.rotationSpeed.pitch = ship.rotationSpeed.yaw = ship.rotationSpeed.roll = 0;
+    ship.stopTurning();
     // level with the ground at the site, nose to the north
-    const k = this.state === 'descent' ? smooth(0, 0.35, this.t) : 1;
-    ship.quaternion.slerpQuaternions(this.fromQuat || this.basis, this.basis, k);
+    const k = this.state === 'descent' ? smooth(0, 0.35, this.t) : smooth(0, 1, this.settle);
+    _q.copy(this.basis);
+    if (this.yaw) _q.multiply(_q2.setFromAxisAngle(_y, -this.yaw));
+    ship.quaternion.slerpQuaternions(this.fromQuat || _q, _q, k);
     ship.mesh.quaternion.copy(ship.quaternion);
+  }
+
+  // ----- flying by hand ------------------------------------------------------------------------------
+
+  // Metres between the legs and the ground
+  get over() {
+    if (this.state === 'hand') return this.alt - CLEAR - this.heightAt(this.px, this.pz);
+    return this.alt - CLEAR - (this.ready ? this.hGround : this.hSite);
+  }
+
+  canTakeOver() {
+    return this.state === 'descent' && this.sim.gravityOn && this.ready && this.over < HAND_KM * 1000 && this.over > 3 && !this.game.onFoot.active;
+  }
+
+  // Space, once per press
+  spacePressed() {
+    const n = controls.liftTaps || 0;
+    const hit = n !== this.tapsSeen;
+    this.tapsSeen = n;
+    return hit;
+  }
+
+  // From the autopilot's descent, or off the ground (sink < 0), into the pilot's hands
+  takeOver(sink) {
+    const g = this.game;
+    this.byHand = true;
+    g.ship.throttle = 0;
+    if (this.cfg.terrain) {
+      this.finish(null);
+      this.sim.flight.takeOver(sink);
+    } else {
+      this.state = 'hand';
+      this.low.reset();
+      this.low.precise = true;
+      this.handVel.copy(this.up).multiplyScalar(-sink);
+      g.ship.flightAssist = true;
+    }
+    g.hud.toast(sink > 0 ? 'Du fliegst: sanft aufsetzen, unter 4 m/s · [L] gibt an den Autopiloten zurück' : 'Abgehoben: du fliegst', 'info');
+  }
+
+  // L while flying by hand: the autopilot sets the ship down here
+  handBack() {
+    this.state = 'descent';
+    this.byHand = false;
+    this.t = 0;
+    this.fromQuat = this.game.ship.quaternion.clone();
+    this.yaw = this.noseYaw();
+    this.hGround = this.standHeight();
+    this.startAlt = this.alt;
+    this.hSite = this.hGround;
+    this.dur = THREE.MathUtils.clamp(3 + Math.log10(Math.max(this.over, 10)) * 2, 4, 12);
+    this.game.hud.toast('Autopilot landet', 'info');
+  }
+
+  // The nose's bearing over the ground, in the site's frame
+  noseYaw() {
+    const f = _p.set(0, 0, -1).applyQuaternion(this.game.ship.quaternion).applyQuaternion(_q2.copy(this.basis).invert());
+    if (Math.hypot(f.x, f.z) < 0.05) return 0;
+    return Math.atan2(f.x, -f.z);
+  }
+
+  // One frame by hand over an airless ground or through the thin air of Mars
+  flyHand(dt) {
+    const { sim, low } = this;
+    const { ship } = this.game;
+    const v = this.handVel;
+    if (sim.rateIndex > 1) sim.rateIndex = 1;
+    const inv = _q2.copy(this.basis).invert().clone();
+    low.pickPrecise(this.over, v, ship.throttle);
+    const o = low.read(this.game, this.over, dt);
+    const n = Math.max(1, Math.ceil(dt / 0.02));
+    const h = dt / n;
+    let dv = 0;
+    for (let i = 0; i < n; i++) {
+      this.up.set(this.px, this.R + this.alt, this.pz);
+      const rk = this.R / this.up.length();
+      this.up.normalize().applyQuaternion(this.basis);
+      let air = null;
+      if (this.cfg.atmo) {
+        air = _o;
+        air.rho = 0.02 * Math.exp(-this.alt / this.cfg.atmo.H);
+        air.sound = 240;
+      }
+      low.step(ship.quaternion, v, this.up, this.gravity * rk * rk, air, h, o);
+      sim.felt.addScaledVector(low.felt, 1 / n);
+      dv += low.dv;
+      _p.copy(v).applyQuaternion(inv);
+      this.px += _p.x * h;
+      this.alt += _p.y * h;
+      this.pz += _p.z * h;
+    }
+    sim.mass.burn(dv);
+    // The edge of the ground built here
+    const edge = this.patches[0].half * 0.5;
+    const far = Math.hypot(this.px, this.pz);
+    if (far > edge) {
+      _n.set(this.px / far, 0, this.pz / far).applyQuaternion(this.basis);
+      const out = v.dot(_n);
+      if (out > 0) v.addScaledVector(_n, -out);
+      this.px *= edge / far;
+      this.pz *= edge / far;
+      if (low.denied <= 0) {
+        low.denied = 6;
+        this.game.hud.toast('Weiter reicht das Gelände hier nicht · hoch steigen und woanders landen', 'info');
+      }
+    }
+    const over = this.over;
+    this.legK = low.precise ? smooth(45, 22, over) : 0;
+    low.level(ship, this.up, over, dt);
+    if (over > AWAY_KM * 1000 && this.alt > 4000) {
+      this.leave();
+      return;
+    }
+    if (over > 0) return;
+    this.alt -= over;
+    const sink = -v.dot(this.up);
+    const drift = Math.sqrt(Math.max(0, v.lengthSq() - sink * sink));
+    if (sink <= 0) return;
+    if (sink < SOFT_MS && drift < DRIFT_MS && !this.game.onFoot.active && this.touchDown()) return;
+    low.bump(this.game, v, this.up, sink, drift, 1, this.noGround);
+  }
+
+  // High enough: free fall again, with the speed it has
+  leave() {
+    const { sim } = this;
+    this.setOffset();
+    sim.vel.copy(this.handVel).multiplyScalar(1e-5).add(_v.crossVectors(this.spinVec, sim.offset));
+    this.game.ship.throttle = 0;
+    this.finish('Freier Fall · [B] auf Kreisbahn', 'info');
+  }
+
+  // The legs touch, slowly: does the ship stand here? (Earth: from earthFlight.js)
+  touchDown() {
+    const { sim } = this;
+    const { ship } = this.game;
+    this.noGround = '';
+    if (this.state !== 'hand') {
+      const earth = sim.flight.earth;
+      this.body = earth;
+      this.cfg = BODIES.Earth;
+      this.R = this.cfg.R;
+      const [lat, lon] = sim.terrain.latLonOf(sim.shipPos);
+      if (this.isSea(lat, lon)) {
+        this.noGround = 'Hier ist Wasser: an Land aufsetzen';
+        return false;
+      }
+      this.setSite(lat, lon);
+      this.siteNow.copy(this.siteB);
+      this.px = this.pz = this.yaw = this.heading = 0;
+      this.orient();
+      this.heading = this.noseYaw();
+      this.orient();
+    } else {
+      this.yaw = this.noseYaw();
+    }
+    const hs = PADS.map(([x, z]) => this.heightAt(...this.toSite(x, z)));
+    const slope = Math.max(Math.abs(hs[1] - hs[2]) / 5.2, Math.abs(hs[3] - hs[4]) / 5.2, Math.abs(hs[1] - hs[3]) / 9.2, Math.abs(hs[2] - hs[4]) / 9.2);
+    if (slope > STEEP) {
+      this.noGround = 'Zu steil zum Stehen: eine ebenere Stelle suchen';
+      if (this.cfg.terrain) sim.terrain.focus = null;
+      return false;
+    }
+    this.hGround = this.hSite = Math.max(...hs);
+    this.baseNow = this.hGround;
+    this.alt = this.hGround + CLEAR;
+    this.fromQuat = ship.quaternion.clone();
+    this.settle = 0;
+    this.state = 'landed';
+    this.ready = true;
+    this.byHand = true;
+    this.legK = 1;
+    this.handVel.set(0, 0, 0);
+    this.tapsSeen = controls.liftTaps || 0;
+    ship.throttle = 0;
+    if (this.cfg.terrain) {
+      this.rockList = [];
+      this.hullShadows();
+    } else {
+      this.placeRocks();
+    }
+    this.setOffset();
+    ship.shake = Math.max(ship.shake || 0, 0.25);
+    this.game.hud.toast(`Von Hand gelandet · ${this.placeName()}`, 'info');
+    return true;
+  }
+
+  // Legs out while flying low over the Earth
+  showLegs(k) {
+    this.legK = k;
+  }
+
+  stateText() {
+    if (this.state === 'descent') return 'Autopilot landet';
+    if (this.state === 'landed') return 'Gelandet';
+    if (this.state === 'ascent') return 'Steigflug';
+    const m = Math.round(Math.max(0, this.over));
+    return this.low.precise ? `Schwebeflug · ${m} m über Grund` : `Handflug · ${Math.round(this.low.speed).toLocaleString('de-DE')} m/s`;
+  }
+
+  // The site's east, up and south in the world
+  orient() {
+    const qm = this.bodyQuat(_q);
+    this.up.copy(this.siteNow).applyQuaternion(qm);
+    const east = _v.set(0, 1, 0).applyQuaternion(qm).cross(this.up).normalize();
+    const south = _w.crossVectors(east, this.up);
+    this.basis.setFromRotationMatrix(_m.makeBasis(east, this.up, south));
+    if (this.heading) this.basis.multiply(_q2.setFromAxisAngle(_y, -this.heading));
+  }
+
+  // The ship from the site's metres into the true solar system
+  setOffset() {
+    const k = 1 / 1000 / this.km;
+    this.up.set(0, 1, 0).applyQuaternion(this.basis);
+    this.siteReal.copy(this.body.group.position).addScaledVector(this.up, this.body.radius);
+    this.sim.offset.set(this.px * k, this.body.radius + this.alt * k, this.pz * k).applyQuaternion(this.basis);
+  }
+
+  // How fast the body turns, from one frame to the next (real time)
+  measureSpin(dt) {
+    const q = this.bodyQuat(_q);
+    if (this.qBefore && dt > 0) {
+      _q2.copy(q).multiply(this.qBefore.invert());
+      this.spinVec.set(_q2.x, _q2.y, _q2.z).multiplyScalar((2 * Math.sign(_q2.w || 1)) / dt);
+    }
+    this.qBefore = (this.qBefore || new THREE.Quaternion()).copy(q);
   }
 
   // In realSim.sync, instead of the ship's own move: where the ship is over the turning body
@@ -1259,8 +1690,6 @@ export class Lander {
     const sim = this.sim;
     const g = this.game;
     if (this.buildJob && this.buildJob.next().done) this.buildJob = null;
-    const body = this.body;
-    const qm = this.bodyQuat(_q);
     if (this.cfg.terrain && this.state === 'descent') {
       if (!this.ready) this.prepareTerrain(dt);
       if (this.state === 'off') return;
@@ -1268,13 +1697,27 @@ export class Lander {
     } else {
       this.siteNow.copy(this.siteB);
     }
-    this.bodyQuat(qm);
-    this.up.copy(this.siteNow).applyQuaternion(qm);
-    // east, up, south of the site in the world
-    const east = _v.set(0, 1, 0).applyQuaternion(qm).cross(this.up).normalize();
-    const south = _w.crossVectors(east, this.up);
-    this.basis.setFromRotationMatrix(_m.makeBasis(east, this.up, south));
-    if (this.heading) this.basis.multiply(_q2.setFromAxisAngle(_y, -this.heading));
+    this.orient();
+    this.settle = Math.min(1, this.settle + dt / 1.2);
+    const space = this.spacePressed();
+    if (space && this.canTakeOver()) {
+      // as fast as the autopilot was coming down, but no faster than one can catch
+      const sink = THREE.MathUtils.clamp((this.altBefore - this.alt) / Math.max(dt, 1e-3), 1, Math.min(120, 1 + this.over * 0.25));
+      this.takeOver(sink);
+    } else if (space && this.state === 'landed' && sim.gravityOn && !g.onFoot.active && this.settle >= 1) {
+      this.takeOver(-3);
+    }
+    if (this.state === 'off') return;
+    this.altBefore = this.alt;
+    this.followPatches(dt);
+    if (this.state === 'hand') {
+      this.measureSpin(dt);
+      if (dt > 0) this.flyHand(dt);
+      if (this.state !== 'off') this.setOffset();
+      return;
+    }
+    // the ground under a landed ship may still sharpen
+    if (this.state === 'landed' && !g.onFoot.active) this.hGround += (this.standHeight() - this.hGround) * (1 - Math.exp(-dt * 2));
 
     let base = this.ready ? this.hGround : this.hSite;
     if (this.cfg.terrain) {
@@ -1293,6 +1736,8 @@ export class Lander {
       this.legK = smooth(320, 40, this.alt - base);
       if (this.t >= 1) {
         this.state = 'landed';
+        this.settle = 1;
+        this.placeRocks();
         this.alt = ground;
         g.hud.toast(`Gelandet · ${this.placeName()} · U aufstehen, im Frachtraum die Bodenluke`, 'info');
         g.ship.shake = Math.max(g.ship.shake || 0, 0.4);
@@ -1309,10 +1754,7 @@ export class Lander {
       if (this.t >= 1) this.finish();
     }
     if (this.state === 'off') return;
-    // R in realSim units plus the altitude
-    const r = body.radius + this.alt / 1000 / this.km;
-    sim.offset.copy(this.up).multiplyScalar(r);
-    this.siteReal.copy(body.group.position).addScaledVector(this.up, body.radius);
+    this.setOffset();
   }
 
   // After realSim has placed the ship: the ground and its light
@@ -1323,6 +1765,7 @@ export class Lander {
     if (fx && fx.dust) fx.dust.visible = this.state === 'off' && this.sim.flight.share < 0.02;
     if (this.state === 'off') {
       this.dome.visible = false;
+      this.updateLegs();
       // flying low over the Earth, the ship's shadow runs over the ground
       const low = this.sim.flight.overGround() < 400;
       if (low && !this.hullCasts) {
@@ -1357,7 +1800,7 @@ export class Lander {
     // as bright as the ship's hull in the same sunlight (three's lights divide a Lambert surface by pi)
     // On Mars the eye has got used to the weaker Sun out there (a camera would expose for it too)
     this.adapt += (this.adaptTarget - this.adapt) * 0.03;
-    const e0 = 0.34 * (atmo ? THREE.MathUtils.lerp(1, this.adapt, this.airShare()) : this.e0k);
+    const e0 = 0.34 * (atmo ? THREE.MathUtils.lerp(1, this.adapt, this.airShare()) : this.e0k * this.farEye());
     if (atmo) {
       // On Mars the planet's own shadow is the night: the sky works that out itself
       const camH = cam.y + (cam.x * cam.x + cam.z * cam.z) / (2 * this.R);
@@ -1391,7 +1834,7 @@ export class Lander {
       u.uCam.value.copy(cam);
     });
     this.updateShadows(sun);
-    this.renderShadow((this.state === 'landed' || (this.state === 'descent' && this.alt - this.hSite < 400)) && this.patches.length > 0);
+    this.renderShadow((this.state === 'landed' || (this.state !== 'ascent' && this.over < 400)) && this.patches.length > 0);
   }
 
   // After realSim has lit the ship: on Mars the sunlight comes through the dust, and the sky lights the rest
@@ -1527,10 +1970,14 @@ export class Lander {
       for (let t = 4; t < 12000; t *= 1.25) best = Math.max(best, (this.heightAt(x + (sun.x / flat) * t, z + (sun.z / flat) * t) - h0) / t);
       return smooth(-0.006, 0.006, sun.y / flat - best);
     }
+    return this.shadeSite(...this.toSite(x, z));
+  }
+
+  shadeSite(x, z) {
     let s = 1;
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const P = this.patches[i];
-      const u = (x + P.half) / P.step, v = (z + P.half) / P.step;
+      const u = (x - P.cx + P.half) / P.step, v = (z - P.cz + P.half) / P.step;
       if (u < 0 || v < 0 || u > P.n - 1.001 || v > P.n - 1.001) continue;
       const S = P.mesh.geometry.attributes.aShadow.array;
       const k = Math.round(v) * P.n + Math.round(u);
@@ -1550,11 +1997,13 @@ export class Lander {
     this.legs.visible = false;
     this.legK = 0;
     this.buildJob = null;
+    this.followJob = null;
+    this.qBefore = null;
     this.shadowJob = null;
     this.disposePatches();
     this.ready = false;
     this.sunT = null;
-    this.game.hud.toast(text, kind);
+    if (text) this.game.hud.toast(text, kind);
   }
 
   // ----- for the astronaut (eva.js): ground under a point in the ship's own metres ----------------------
@@ -1566,6 +2015,6 @@ export class Lander {
   }
 
   groundUnderShip(x, z) {
-    return this.heightAt(x, z) - this.alt;
+    return this.heightAt(...this.toSite(x, z)) - this.alt;
   }
 }

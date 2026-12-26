@@ -208,7 +208,7 @@ export class EarthTour {
     }
     ship.velocity.set(0, 0, 0);
     ship.throttle = 0;
-    ship.rotationSpeed.pitch = ship.rotationSpeed.yaw = ship.rotationSpeed.roll = 0;
+    ship.stopTurning();
   }
 
   fly(dt) {
@@ -251,7 +251,9 @@ export class EarthTour {
     const { sim } = this;
     this.active = null;
     sim.terrain.focus = null;
-    // at rest over the turning ground
+    // at rest over the turning ground, the flight computer holding the ship up
+    sim.game.ship.flightAssist = true;
+    sim.flight.airVel.set(0, 0, 0);
     sim.vel.crossVectors(_w.set(0, 1, 0).applyQuaternion(this.earth.body.mesh.getWorldQuaternion(_q)).multiplyScalar(7.292e-5), sim.offset);
     sim.game.hud.toast(text, 'info');
   }

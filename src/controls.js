@@ -9,6 +9,7 @@ class Controls {
       strafeLeft: false,   // Q
       strafeRight: false,  // E
       shoot: false,        // Space or Left Mouse Click
+      lift: false,         // Space alone: up, where the ship hovers (lowFlight.js)
       freeLook: false,     // Middle Mouse Button (hold)
       tractorBeam: false,  // B
       boost: false         // Shift or Y: afterburner
@@ -238,6 +239,8 @@ class Controls {
       // Shooting Space
       case 'Space':
         this.keys.shoot = true;
+        this.keys.lift = true;
+        if (!e.repeat) this.liftTaps = (this.liftTaps || 0) + 1;   // counted: a short tap may fall between two frames
         break;
       
       // Tractor beam B
@@ -374,6 +377,7 @@ class Controls {
         break;
       case 'Space':
         this.keys.shoot = false;
+        this.keys.lift = false;
         break;
       case 'KeyB':
         this.keys.tractorBeam = false;

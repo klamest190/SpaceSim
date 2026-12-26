@@ -16,6 +16,7 @@ nicht die echte Oberfläche, nur ein Platzhalter.
 | moon.jpg | Mond | NASA SVS, CGI Moon Kit: LRO LROC WAC Farbmosaik |
 | moon_height.png | Mond, Höhen | NASA SVS, CGI Moon Kit: LRO LOLA Höhenmodell (ldem_16_uint, 1/16°), auf 1/8° gemittelt. Höhe über 1737,4 km + 10.000 m als 16 Bit: Rot = oberes Byte, Grün = unteres Byte |
 | mercury.jpg | Merkur | NASA/JHU APL/Carnegie, MESSENGER MDIS Globalmosaik |
+| mercury_height.png | Merkur, Höhen | USGS Astrogeology / NASA / JHU APL, MESSENGER „Global DEM 665 m v2“, auf 1/8° ausgedünnt und auf 4 m gerundet. Höhe über 2439,4 km + 10.000 m als 16 Bit wie beim Mond |
 | mars.jpg | Mars | NASA/USGS, Viking MDIM 2.1 Farbmosaik |
 | jupiter.jpg | Jupiter | NASA/JPL/Space Science Institute, Cassini, Zylinderkarte Dezember 2000 (PIA07782) |
 | io.jpg | Io | USGS Astrogeology, Galileo SSI/Voyager Globalmosaik (ClrMerge, 1 km) |
@@ -53,9 +54,15 @@ Unter dem Schiff lädt das Spiel feinere Kacheln nach (gemeinfrei):
 Das Spiel nimmt aus den Kacheln nur die feine Struktur, Farbe und Jahreszeit bleiben die der Karten oben.
 Ohne Internet bleibt es bei den Karten oben.
 
-Die Relief-Schattierung von Mond und Mars aus der Umlaufbahn kommt aus moon_height.png und mars_height.png (unten).
+Die Relief-Schattierung von Mond, Mars und Merkur aus der Umlaufbahn kommt aus moon_height.png, mars_height.png und
+mercury_height.png.
 Die Wolkenhöhen der Erde sind nicht gemessen: das Spiel leitet sie aus der Wolkendichte der Wolkenkarte ab
 (dichte Wolken höher, in den Tropen am höchsten).
+
+## Bahnen der Monde
+
+`src/moonOrbits.js`: Bahnelemente, angepasst an die Positionen aus NASA/JPL Horizons für 2020 bis 2040. Die Abweichung liegt
+dort unter 0,7°, nur bei Miranda bis 1,7°.
 
 ## Satelliten
 
@@ -80,14 +87,18 @@ Die Farben der Satellitenbilder sind aufgehellt und etwas entsättigt. Relief un
 Bodens sind berechnet. Sehenswürdigkeiten sind selbst gebaut (`src/landmarks.js`); Fassaden, Dachformen, Bäume und Verkehr
 sind erfunden, wo die Karte nichts dazu sagt. Wo Wolken stehen, sagt earth_clouds.jpg; ihre Form ist berechnet.
 
-## Landen (Taste L, Mond und Mars)
+## Landen (Taste L)
 
-Die Höhen beim Landen stammen von Laser-Höhenmessern:
+Die Höhen beim Landen auf Mond, Mars und Merkur sind gemessen:
 
 | Datei | Körper | Quelle |
 |---|---|---|
 | moon_height.png | Mond | NASA SVS, CGI Moon Kit: LRO LOLA Höhenmodell (siehe oben) |
 | mars_height.png | Mars | NASA/GSFC, Mars Global Surveyor MOLA, PDS MEGDR „MEGT90N000EB“ (1/16°, Median-Topographie über dem Areoid), auf 1/8° gemittelt und auf 4 m gerundet. Höhe + 10.000 m als 16 Bit: Rot = oberes Byte, Grün = unteres Byte |
+| mercury_height.png | Merkur | MESSENGER-Höhenmodell (siehe oben) |
+
+Für Ceres, Io, Europa, Ganymed, Kallisto, Enceladus, Tethys, Dione, Rhea, Iapetus, Pluto und Charon gibt es keine Höhenkarte
+im Spiel: Ihre Farbe kommt aus den Karten oben, das Gelände ist erfunden, passend zu dem, was die Bilder zeigen.
 
 Alles Feinere (Hügel, Krater unter etwa 10 km, Dünen, Felsen) wird beim Landen berechnet und ist erfunden, aber an jeder
 Stelle bei jeder Landung gleich.

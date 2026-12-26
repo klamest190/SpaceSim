@@ -23,9 +23,12 @@ import { RealSwarm } from './realSwarm';
 import { StarMap } from './starMap';
 import { EXTRA_BODIES, EXTRA_MOONS, BODY_ORDER } from './realBodies';
 import { RealComets } from './realComets';
-import { Lander, CLEAR } from './landing';
+import { Lander } from './landing';
 import { CAREER_ENABLED } from './modes';
 import { assignGravity, groundRadius, OrbitView } from './realGravity';
+import { hasMoonOrbit, moonAxisKm, moonPosition } from './moonOrbits';
+import { ShipMass } from './shipMass';
+import { PilotFeel } from './pilotFeel';
 import { RealCrafts, CRAFT_FRAME_KM } from './realCraft';
 import { OrbitPlanner } from './orbitPlanner';
 import { SightScan } from './sightScan';
@@ -59,6 +62,10 @@ const KM = 100;                          // kilometres per unit here: Earth's ra
 const AU_KM = 149597870.7;
 const TO_REAL = AU_KM / KM / GAME_AU;    // ephemeris.js works in the career's units (1 unit = 100.000 km)
 const EARTH_MOON_MASS = 81.3006;         // Earth's mass over the Moon's: Earth sits off the barycentre by 1/82.3 of the way
+// The giants' equatorial and polar radii (km): their spin of ten to seventeen hours flattens them, Saturn by a tenth
+const GIANT_SHAPE = {
+  Jupiter: [71492, 66854], Saturn: [60268, 54364], Uranus: [25559, 24973], Neptune: [24764, 24341],
+};
 const SKY_SCALE = 10000;                 // the star sphere pushed out past Neptune (its meshes are 1e5 units)
 const DEG = Math.PI / 180;
 const LOCAL_M = 10;                      // metres per unit of the ship's own world (as in the career)
@@ -81,14 +88,15 @@ const CRUISE_SHARE = 0.2;                // share of the height covered per seco
 const CRUISE_REF = 64;                   // the ship's full speed in its own world (units/s, 640 m/s)
 // True gravity (realGravity.js), when switched on. In a body's gravity field the ship falls freely: its engines
 // then push only while W / S / Q / E / Shift are held, at a share of their full power (the career's 73 g would fling
-// it out of any orbit in a second): about 5 g on the main engine, 20 g with the afterburner.
+// it out of any orbit in a second): about 5 g on the main engine, 9 g with the afterburner, more as the tank empties.
+// Between the planets it falls round the Sun; hand flight there is slow going, X does the long ways.
 const ORBIT_THRUST = 0.07;
 const FALL_STEP = 0.01;                  // the ship's own integration step, times the local orbital time sqrt(r³/μ)
 const MAX_FALL_STEPS = 5000;
 const GROUND_FRICTION = 2;               // resting on the ground, sliding comes to rest within a second or two
-// Bahn halten (B): the flight computer burns onto a circular orbit within a few seconds, at least this hard
-const HOLD_ACCEL = 0.001;                // units/s² (100 m/s²)
-const HOLD_TIME = 6;
+// Bahn halten (B): the flight computer burns onto a circular orbit within a few seconds, or as long as it takes at 9 g
+const HOLD_ACCEL = [0.0002, 0.0009];     // units/s² (20 to 90 m/s²: what a crew can bear)
+const HOLD_TIME = 8;
 // A jump between the stars: seconds for it (by the light years), and its three parts: tearing out of the system in
 // log steps, the crossing at an even pace, slowing into the new system in log steps
 const STAR_HOP = 1.4;                    // s: the whole flare of the tunnel on a jump to another star
@@ -116,31 +124,30 @@ const BODY_INFO = {
   Encke: { w0: 0, rot: 11.083, kind: 'Komet' },
 };
 
-// The moons: semi-major axis (km) and orbital period (days). L0: mean longitude at J2000 (degrees, ecliptic) where
-// known (the Galilean moons, after Lieske); the rest start at a fixed but not true point of their orbit.
-// incl: orbit tipped against the planet's equator (Triton circles backwards, 157°). The Moon is computed apart.
+// The moons: semi-major axis (km), orbital period (days) and brightness. Where they stand comes from moonOrbits.js
+// (fitted to JPL's positions); Earth's Moon is computed apart.
 const MOON_ORBITS = {
   Moon: { a: 384400, P: 27.321661, H: 0.21 },
-  Io: { a: 421700, P: 1.769138, L0: 106.07719, H: -1.68 },
-  Europa: { a: 671034, P: 3.551181, L0: 175.73161, H: -1.41 },
-  Ganymede: { a: 1070412, P: 7.154553, L0: 120.55883, H: -2.09 },
-  Callisto: { a: 1882709, P: 16.689017, L0: 84.44459, H: -1.05 },
-  Titan: { a: 1221870, P: 15.945421, phase: 1.3, H: -1.28 },
-  Enceladus: { a: 237948, P: 1.370218, phase: 4.1, H: 2.1 },
-  Triton: { a: 354759, P: 5.876854, phase: 2.6, incl: 157, H: -1.24 },
-  Phobos: { a: 9376, P: 0.31891, phase: 0.7, incl: 1.1, H: 11.8 },
-  Deimos: { a: 23463, P: 1.26244, phase: 3.9, incl: 1.8, H: 12.89 },
-  Mimas: { a: 185539, P: 0.942422, phase: 5.1, incl: 1.57, H: 3.3 },
-  Tethys: { a: 294619, P: 1.887802, phase: 1.9, incl: 1.12, H: 0.6 },
-  Dione: { a: 377396, P: 2.736915, phase: 3.3, H: 0.8 },
-  Rhea: { a: 527108, P: 4.518212, phase: 0.4, incl: 0.35, H: 0.1 },
-  Iapetus: { a: 3560820, P: 79.3215, phase: 2.2, incl: 15.47, H: 1.5 },
-  Miranda: { a: 129390, P: 1.413479, phase: 4.4, incl: 4.23, H: 3.5 },
-  Ariel: { a: 191020, P: 2.520379, phase: 0.9, H: 1.7 },
-  Umbriel: { a: 266000, P: 4.144177, phase: 2.8, H: 2.1 },
-  Titania: { a: 435910, P: 8.705872, phase: 5.6, H: 1.0 },
-  Oberon: { a: 583520, P: 13.463239, phase: 1.4, H: 1.2 },
-  Charon: { a: 19591, P: 6.387221, phase: 0, H: 1.0 },
+  Io: { a: 421700, P: 1.769138, H: -1.68 },
+  Europa: { a: 671034, P: 3.551181, H: -1.41 },
+  Ganymede: { a: 1070412, P: 7.154553, H: -2.09 },
+  Callisto: { a: 1882709, P: 16.689017, H: -1.05 },
+  Titan: { a: 1221870, P: 15.945421, H: -1.28 },
+  Enceladus: { a: 237948, P: 1.370218, H: 2.1 },
+  Triton: { a: 354759, P: 5.876854, H: -1.24 },
+  Phobos: { a: 9376, P: 0.31891, H: 11.8 },
+  Deimos: { a: 23463, P: 1.26244, H: 12.89 },
+  Mimas: { a: 185539, P: 0.942422, H: 3.3 },
+  Tethys: { a: 294619, P: 1.887802, H: 0.6 },
+  Dione: { a: 377396, P: 2.736915, H: 0.8 },
+  Rhea: { a: 527108, P: 4.518212, H: 0.1 },
+  Iapetus: { a: 3560820, P: 79.3215, H: 1.5 },
+  Miranda: { a: 129390, P: 1.413479, H: 3.5 },
+  Ariel: { a: 191020, P: 2.520379, H: 1.7 },
+  Umbriel: { a: 266000, P: 4.144177, H: 2.1 },
+  Titania: { a: 435910, P: 8.705872, H: 1.0 },
+  Oberon: { a: 583520, P: 13.463239, H: 1.2 },
+  Charon: { a: 19591, P: 6.387221, H: 1.0 },
 };
 const PLUTO_CHARON_MASS = 0.1218;        // Charon's mass over Pluto's: their common centre lies outside Pluto
 
@@ -173,11 +180,14 @@ function sunlightAt(au) {
   return THREE.MathUtils.clamp(1 / Math.sqrt(Math.max(au, 1e-3)), 0.14, 1.3);
 }
 
-// Time lapse steps: simulated seconds per real second. Real time by default, at most an hour per second
+// Time lapse steps: simulated seconds per real second. Real time by default, at most a day per second
 const RATES = [
   [0, 'angehalten'], [1, 'Echtzeit'], [10, '10-fach'], [60, '1 min/s'], [600, '10 min/s'], [3600, '1 h/s'],
+  [86400, '1 Tag/s'],
 ];
 const REALTIME = 1;
+const RATE_HOUR = 5;
+const RATE_AIR = 2;                      // falling through the air: ten times real time at most
 
 // Planets and moons as points of light while their disc is smaller than a pixel or two
 const POINT_VERTEX = /* glsl */ `
@@ -302,13 +312,17 @@ export class RealSim {
     this.driveMult = 1;
     // True gravity: on or off (pause menu), the ship's velocity relative to its frame body (units per second), a
     // pending "settle into a circular orbit" (after X, lifting off the Moon, switching gravity on) and B's burn
-    this.gravityOn = game.settings.gravity === 'real';
+    this.gravityOn = game.settings.gravity !== 'off';
     this.vel = new THREE.Vector3();
+    this.frameShift = new THREE.Vector3();
     this.settleOrbit = false;
     this.holdBurn = null;
     this.grounded = false;
     this.wasLanding = false;
     this.localVel = new THREE.Vector3();
+    this.felt = new THREE.Vector3();     // the acceleration the crew feels (m/s²): all but gravity
+    this.mass = new ShipMass(game);
+    this.feel = new PilotFeel(game);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.002, 2e10);
@@ -334,7 +348,7 @@ export class RealSim {
     this.clouds = new EarthClouds(this);
     this.terrain = new EarthTerrain(this, { l2r: L2R });
     this.city = new EarthCity(this, { l2r: L2R });
-    this.flight = new EarthFlight(this, { l2r: L2R, realtime: REALTIME });
+    this.flight = new EarthFlight(this, { l2r: L2R, realtime: REALTIME, rateAir: RATE_AIR });
     // J: sights, cities and landscapes to fly to
     this.tour = new EarthTour(this);
     this.envProbe = new EnvProbe(this.renderer, this, this.sunPower);
@@ -401,12 +415,15 @@ export class RealSim {
     this.planets = [];
     const career = this.game.solarSystem.planets;
     const add = (src, seed, parent) => {
-      const data = { ...src, radius: src.realRadius / KM };
+      const shape = GIANT_SHAPE[src.name];
+      const data = { ...src, radius: (shape ? shape[0] : src.realRadius) / KM };
+      if (shape) data.realRadius = shape[0];
       if (src.name === 'Earth') data.atmosphere = EARTH_AIR;
       // The career's body of the same name lends its baked maps: drawn here at its true size
       const twin = career.find((p) => p.name === (src.twin || src.name));
       const body = new PlanetBody(this.renderer, data, seed, twin ? twin.body : null);
       this.scene.add(body.group);
+      if (shape) body.setOblate(shape[1] / shape[0]);
       const info = BODY_INFO[src.name] || {};
       const p = {
         name: src.name,
@@ -451,11 +468,8 @@ export class RealSim {
     this.pluto = this.planets.find((p) => p.name === 'Pluto');
     this.charon = this.planets.find((p) => p.name === 'Charon');
 
-    // Orbit planes of the moons: their planet's equator (Triton tipped over, so it circles backwards)
     this.planets.forEach((m) => {
-      if (!m.parent || m === this.moon) return;
-      m.plane.copy(m.parent.body.tilt.quaternion);
-      if (m.orbit.incl) m.plane.multiply(_q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), m.orbit.incl * DEG));
+      if (m.parent && hasMoonOrbit(m.name)) m.orbit.a = moonAxisKm(m.name);
     });
 
     // Who can eclipse whom, as in the career: moons darken their planet, the planet and sister moons a moon
@@ -702,18 +716,7 @@ export class RealSim {
 
     sol.forEach((m) => {
       if (!m.parent || m === this.moon) return;
-      const o = m.orbit;
-      let angle;
-      if (o.L0 !== undefined) {
-        // A mean longitude on the ecliptic: the point of the orbit plane closest to that direction
-        const L = (o.L0 + (360 / o.P) * days) * DEG;
-        _v.set(Math.cos(L), 0, -Math.sin(L)).applyQuaternion(_q.copy(m.plane).invert());
-        angle = Math.atan2(-_v.z, _v.x);
-      } else {
-        angle = o.phase + (2 * Math.PI * days) / o.P;
-      }
-      const r = o.a / KM;
-      _v.set(r * Math.cos(angle), 0, -r * Math.sin(angle)).applyQuaternion(m.plane);
+      moonPosition(m.name, days, _v, m.plane).multiplyScalar(1 / KM);
       m.group.position.copy(m.parent.group.position).add(_v);
     });
     // The ephemeris gives the centre of the Pluto-Charon pair: Pluto sits 2.100 km off it, towards Charon's far side
@@ -881,8 +884,8 @@ export class RealSim {
   }
 
   // With true gravity: the body whose pull governs here, the innermost sphere of influence the ship is in (a moon's
-  // inside its planet's). Crossing from one into another keeps the ship's true motion: its velocity is carried over
-  // into the new body's terms. Out between the planets there is no pull, and the ship comes to rest there as before.
+  // inside its planet's); out between the planets the Sun. Crossing from one into another keeps the ship's true motion:
+  // its velocity is carried over into the new body's terms. (At another star nothing pulls: there the drive flies.)
   pickGravityFrame() {
     let best = this.sun;
     let bestSoi = Infinity;
@@ -901,25 +904,27 @@ export class RealSim {
     }
     if (best === this.frame) return;
     const old = this.frame;
-    if (old && old.isCraft) {
-      // Moving with a spacecraft: its own velocity over Earth carries over
-      if (best === this.earth) this.vel.copy(old.vel);
-      else this.vel.set(0, 0, 0);
-    } else if (old && old !== this.sun && best !== this.sun && !best.isCraft) {
-      this.vel.add(this.bodyVelocity(old, best, this.frameShift || (this.frameShift = new THREE.Vector3())));
-    } else {
+    if (best.isCraft || !old) {
       this.vel.set(0, 0, 0);
+    } else if (old.isCraft) {
+      // Moving with a spacecraft: its own velocity over Earth carries over
+      this.vel.copy(old.vel);
+      if (best !== this.earth) this.vel.add(this.bodyVelocity(this.earth, best, this.frameShift));
+    } else {
+      this.vel.add(this.bodyVelocity(old, best, this.frameShift));
     }
+    // Into a field at a day per second the ship would be through it before anyone looked
+    if (this.rateIndex > RATE_HOUR) this.rateIndex = RATE_HOUR;
     this.holdBurn = null;
     this.setFrame(best);
     if (!old || this.settleOrbit || old.isCraft || best.isCraft) return;
     const name = displayName(best === this.sun ? old.name : best.name);
-    this.game.hud.toast(best === this.sun ? `Schwerefeld von ${name} verlassen · Marschantrieb` : `Im Schwerefeld von ${name}`, 'info');
+    this.game.hud.toast(best === this.sun ? this.sun.mu > 0 ? `Schwerefeld von ${name} verlassen · auf Bahn um die Sonne` : `Schwerefeld von ${name} verlassen · Marschantrieb` : `Im Schwerefeld von ${name}`, 'info');
   }
 
   // True gravity acts on the ship right now: switched on, in a body's field, flying by itself
   gravityLive() {
-    return this.gravityOn && !this.goto && !this.tour.active && !this.lander.active && !this.flight.inAir && !!this.frame && this.frame !== this.sun && this.frame.mu > 0;
+    return this.gravityOn && !this.goto && !this.tour.active && !this.lander.active && !this.flight.inAir && !!this.frame && this.frame.mu > 0;
   }
 
   setGravity(on) {
@@ -998,7 +1003,7 @@ export class RealSim {
       return;
     }
     if (!this.gravityLive()) {
-      g.hud.toast(this.goto || this.lander.active ? 'Nicht während des Fluges' : 'Hier zieht kein Körper · Bahn halten geht nur in einem Schwerefeld', 'info');
+      g.hud.toast(this.goto || this.lander.active ? 'Nicht während des Fluges' : 'Hier trägt keine Bahn · in der Luft erst über 100 km steigen', 'info');
       return;
     }
     if (this.holdBurn) {
@@ -1016,15 +1021,36 @@ export class RealSim {
     const want = this.circularVelocity(this.holdWant || (this.holdWant = new THREE.Vector3()));
     const dv = want.sub(this.vel);
     const need = dv.length();
-    if (!this.holdBurn.accel) this.holdBurn.accel = Math.max(HOLD_ACCEL, need / HOLD_TIME);
-    const step = this.holdBurn.accel * dt;
-    if (need <= step) {
+    if (!this.holdBurn.accel) this.holdBurn.accel = THREE.MathUtils.clamp(need / HOLD_TIME, HOLD_ACCEL[0], HOLD_ACCEL[1]);
+    const step = Math.min(need, this.holdBurn.accel * dt);
+    this.burnt(step, dv);
+    if (need <= step * 1.0001) {
       this.vel.add(dv);
       this.holdBurn = null;
       this.game.hud.toast('Kreisbahn erreicht', 'info');
       return;
     }
     this.vel.addScaledVector(dv, step / need);
+  }
+
+  // Engines have pushed: dv (units/s) along dir. The crew feels it, the tank empties
+  burnt(dv, dir) {
+    const ms = dv * KM * 1000;
+    this.mass.burn(ms);
+    if (this.dt > 0) this.felt.addScaledVector(dir, ms / this.dt / Math.max(dir.length(), 1e-12));
+  }
+
+  // Falling fast in the time lapse: slower again before the ground (or the air) comes up
+  guardRate() {
+    const p = this.frame;
+    const rate = RATES[this.rateIndex][0];
+    if (rate <= 1 || !this.gravityLive()) return;
+    const r = this.offset.length();
+    const sink = -this.offset.dot(this.vel) / r;
+    const left = r - (p === this.earth ? p.radius + 1.2 : groundRadius(p));
+    // (an orbit's lowest point over the ground is no reason)
+    if (sink <= 0 || !this.orbitView.impact || left > sink * rate * 4) return;
+    this.rateIndex--;
   }
 
   nearestSurface(pos = this.shipPos) {
@@ -1054,6 +1080,7 @@ export class RealSim {
         const n = rel.normalize();
         const into = ship.velocity.dot(n);
         if (into < 0) ship.velocity.addScaledVector(n, -into);
+        if (this.flight.inAir) this.flight.stopInto(n);
         // Falling freely: the fall into this body stops too
         if (this.gravityLive()) {
           const fall = this.vel.dot(n);
@@ -1082,6 +1109,7 @@ export class RealSim {
   startGoto(t) {
     const g = this.game;
     const ship = g.ship;
+    if (this.lander.state === 'hand') this.lander.leave();   // flying by hand over a moon: off it goes from here
     if (this.lander.active) {
       g.hud.toast(this.lander.state === 'landed' ? 'Erst abheben: L' : 'Nicht während der Landung', 'info');
       return;
@@ -1264,8 +1292,10 @@ export class RealSim {
     const g = this.game;
     const ship = g.ship;
     ship.orbitalThrust = 0;
+    ship.airMode = false;
+    ship.airflow = null;
     if (this.lander.active) {
-      this.lander.beforeShip();
+      this.lander.beforeShip(ORBIT_THRUST);
       return;
     }
     if (this.tour.active) {
@@ -1280,6 +1310,11 @@ export class RealSim {
     if (this.crafts.docked) {
       controls.mouseDelta.x = 0;
       controls.mouseDelta.y = 0;
+      ship.stopTurning();
+      return;
+    }
+    if (!this.goto && this.flight.inAir) {
+      this.flight.beforeShip(ORBIT_THRUST);
       return;
     }
     if (live) {
@@ -1307,9 +1342,7 @@ export class RealSim {
     }
     ship.velocity.set(0, 0, 0);
     ship.throttle = 0;
-    ship.rotationSpeed.pitch = 0;
-    ship.rotationSpeed.yaw = 0;
-    ship.rotationSpeed.roll = 0;
+    ship.stopTurning();
     const up = _up.set(0, 1, 0).applyQuaternion(ship.quaternion);
     const look = _q.setFromRotationMatrix(_m.lookAt(this.shipPos, this.goto.target.group.position, up));
     ship.quaternion.slerpQuaternions(this.goto.fromQuat, look, this.goto.turnK);
@@ -1459,7 +1492,7 @@ export class RealSim {
   // How much the ship's movement counts for out here (see CRUISE_SHARE); the speed readouts show the true speed
   updateDrive() {
     // In a gravity field the ship flies on its own engines alone
-    if (this.gravityLive()) {
+    if (this.gravityLive() || this.flight.inAir) {
       this.driveMult = 1;
       units.speedMult = 1;
       return;
@@ -1467,7 +1500,7 @@ export class RealSim {
     let { alt } = this.nearestSurface();
     // Landing or landed: the true ground counts (Olympus Mons stands 20 km over the mean sphere)
     const ld = this.lander;
-    if (ld.active) alt = Math.max(0, ld.alt - CLEAR - (ld.ready ? ld.hGround : ld.hSite)) / 1000 / KM;
+    if (ld.active) alt = Math.max(0, ld.over) / 1000 / KM;
     // A spacecraft close by counts like the ground: the drive eases off before it
     const near = this.crafts.nearest(5000);
     if (near) alt = Math.min(alt, near.km / KM);
@@ -1479,9 +1512,9 @@ export class RealSim {
   altimeterText() {
     // Landing: the height over the true ground below, not over the body's mean sphere
     const ld = this.lander;
+    if (this.flight.inAir && this.flight.agl < 3000) return `${fmtDist(Math.max(0, this.flight.agl) / 1000)} über Grund`;
     if (ld.active && ld.body) {
-      const ground = ld.alt - CLEAR - (ld.ready ? ld.hGround : ld.hSite);
-      return `${fmtDist(Math.max(0, ground) / 1000)} über ${displayName(ld.body.name)}`;
+      return `${fmtDist(Math.max(0, ld.over) / 1000)} über ${displayName(ld.body.name)}`;
     }
     const { body, alt } = this.nearestSurface();
     if (!body || alt > body.radius * 60) return null;
@@ -1495,6 +1528,8 @@ export class RealSim {
   sync(delta, frameTime) {
     const g = this.game;
     const ship = g.ship;
+    this.dt = delta;
+    this.felt.set(0, 0, 0);
     this.time += frameTime;
     if (delta > 0) this.days += (delta * RATES[this.rateIndex][0]) / 86400;
     this.updateBodies();
@@ -1512,6 +1547,9 @@ export class RealSim {
       this.lander.pin(delta);
     } else if (this.tour.active) {
       if (delta > 0) this.tour.fly(delta);
+    } else if (this.flight.inAir) {
+      // Low over the Earth with true gravity: wings, jets and drag (lowFlight.js)
+      if (delta > 0) this.flight.fly(delta, Math.max(1, RATES[this.rateIndex][0]));
     } else {
       this.offset.addScaledVector(_v.copy(ship.position).sub(this.lastLocal), L2R * this.driveMult);
       if (this.gravityLive() && delta > 0) {
@@ -1520,6 +1558,7 @@ export class RealSim {
         this.pushing = ship.velocity.lengthSq() > 1e-12;
         this.planner.onPush(ship.velocity, L2R);
         this.vel.addScaledVector(ship.velocity, L2R);
+        if (this.pushing) this.burnt(ship.velocity.length() * L2R, _v.copy(ship.velocity));
         ship.velocity.set(0, 0, 0);
         if (this.holdBurn) this.steerHold(delta);
         this.fall(delta * Math.max(1, RATES[this.rateIndex][0]));
@@ -1527,6 +1566,7 @@ export class RealSim {
     }
     this.lastLocal.copy(ship.position);
     this.shipPos.copy(this.frame.group.position).add(this.offset);
+    this.guardRate();
     // Docked at a station: held at its port
     this.crafts.pinDocked();
     this.updateDrive();
@@ -1535,7 +1575,7 @@ export class RealSim {
     if (!this.lander.active && !this.tour.active) this.flight.houses();
     if (!this.goto && !this.lander.active) this.crafts.contact(frameTime);
     // Lifting off the ground, arriving from a long flight or switching gravity on: straight onto a circular orbit
-    if (this.wasLanding && !this.lander.active) this.settleOrbit = this.gravityOn;
+    if (this.wasLanding && !this.lander.active) this.settleOrbit = this.gravityOn && !this.lander.byHand;
     this.wasLanding = this.lander.active;
     if (this.settleOrbit && !this.goto && !this.lander.active) {
       this.settleOrbit = false;
@@ -1544,7 +1584,9 @@ export class RealSim {
       if (this.gravityLive()) this.circularVelocity(this.vel);
     }
     const live = this.gravityLive();
-    ship.orbitVelocity = live ? this.localVel.copy(this.vel).divideScalar(L2R) : null;
+    ship.orbitVelocity = live ? this.localVel.copy(this.vel).divideScalar(L2R)
+      : this.flight.inAir ? this.localVel.copy(this.flight.airVel).divideScalar(L2R)
+        : this.lander.state === 'hand' ? this.localVel.copy(this.lander.handVel).divideScalar(LOCAL_M) : null;
     if (!this.goto) ship.realCruise = !!this.holdBurn;
     this.toSun.copy(this.shipPos).negate().normalize();
 
@@ -1561,6 +1603,16 @@ export class RealSim {
     this.lightShip();
     this.lander.afterLight();
     this.flight.light(frameTime);
+    // What the crew feels of it all, and what the ship weighs now
+    if (delta > 0) {
+      const ld = this.lander;
+      // standing, or carried down and up by the autopilot: its own weight
+      if (ld.active && ld.state !== 'hand') this.felt.copy(ld.up).multiplyScalar(ld.gravity);
+      else if (this.tour.active) this.felt.copy(this.offset).setLength(9.81);
+      const low = this.flight.inAir ? this.flight.low : ld.state === 'hand' ? ld.low : null;
+      this.feel.update(delta, this.felt, low ? low.q : 0, low ? low.speed : 0);
+      this.mass.update(delta, this.felt.lengthSq() > 0.01, ld.state === 'landed' || !!this.crafts.docked || !!this.goto);
+    }
     this.updateView(frameTime);
     this.updateHud(frameTime);
     const show = g.simRunning && !this.clean && !(g.photo && g.photo.active) && !g.onFoot.active;
@@ -1860,6 +1912,8 @@ export class RealSim {
           <button class="rs-tbtn rs-now" data-rate="0" title="Zurück zu jetzt, Echtzeit [0]">JETZT</button>
         </div>
         <div class="rs-rate" id="rs-drive"></div>
+        <div class="rs-rate" id="rs-load"></div>
+        <div class="rs-rate" id="rs-mass"></div>
         <div class="rs-rate hidden" id="rs-system"></div>
         <div class="rs-keys"><b>N</b> Sternenkarte · <b>X</b> hinfliegen<br><b>J</b> Reiseziele auf der Erde<br><b>, .</b> Zeit · <b>F2</b> Anzeigen aus<span id="rs-key-hold"><br><b>B</b> Bahn halten</span></div>
         <div class="rs-land hidden" id="rs-land"></div>
@@ -1871,6 +1925,8 @@ export class RealSim {
       date: root.querySelector('#rs-date'),
       rate: root.querySelector('#rs-rate'),
       drive: root.querySelector('#rs-drive'),
+      load: root.querySelector('#rs-load'),
+      mass: root.querySelector('#rs-mass'),
       system: root.querySelector('#rs-system'),
       land: root.querySelector('#rs-land'),
       keyHold: root.querySelector('#rs-key-hold'),
@@ -1965,8 +2021,12 @@ export class RealSim {
     this.hud.date.textContent = `${date.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`;
     this.hud.rate.textContent = this.rateIndex === REALTIME ? 'Echtzeit' : RATES[this.rateIndex][1];
     this.hud.rate.classList.toggle('rs-fast', this.rateIndex !== REALTIME);
-    this.hud.drive.textContent = this.goto && this.goto.star ? 'Sprung zwischen den Sternen' : this.gravityLive() ? `Schwerefeld ${displayName(this.frame.name)} · freier Fall`
+    this.hud.drive.textContent = this.goto && this.goto.star ? 'Sprung zwischen den Sternen' : this.gravityLive() ? (this.frame === this.sun ? 'Bahn um die Sonne · freier Fall' : `Schwerefeld ${displayName(this.frame.name)} · freier Fall`)
+      : this.flight.inAir ? this.flight.stateText()
+        : this.lander.active ? this.lander.stateText()
       : this.driveMult > 1.5 ? `Marschantrieb ×${fmtNum(this.driveMult, 0)}` : 'Marschantrieb aus (nah am Boden)';
+    this.hud.load.textContent = this.gravityOn ? this.feel.text() : '';
+    this.hud.mass.textContent = this.gravityOn ? this.mass.text() : '';
     this.hud.keyHold.classList.toggle('hidden', !this.gravityOn);
     // Out among the stars: which system, and how far from home
     const sysText = this.away ? `System ${this.system.name} · ${fmtNum(this.obsPc.length() / 0.306601, 2)} Lj von der Sonne` : '';
@@ -1977,8 +2037,9 @@ export class RealSim {
     }
     // Landing on the Moon, Mars or Earth: L, when near enough; lifting off again
     const ld = this.lander;
-    const landText = ld.state === 'landed' ? '<b>L</b> Abheben · <b>E</b> aussteigen (Bodenschleuse)'
-      : ld.state === 'descent' ? `Landeanflug · ${fmtDist(Math.max(0, ld.alt - CLEAR - (ld.ready ? ld.hGround : ld.hSite)) / 1000)}`
+    const landText = ld.state === 'landed' ? `<b>L</b> Abheben${this.gravityOn ? ' · <b>Leertaste</b> von Hand' : ''} · <b>E</b> aussteigen`
+      : ld.state === 'hand' ? '<b>L</b> Autopilot landet · <b>Leertaste</b> hoch, <b>Umschalt</b> runter'
+      : ld.state === 'descent' ? `${ld.canTakeOver() ? '<b>Leertaste</b> selbst landen · ' : ''}Landeanflug · ${fmtDist(Math.max(0, ld.over) / 1000)}`
         : ld.state === 'ascent' ? 'Steigflug' : ld.canLand() ? `<b>L</b> ${ld.landPrompt()}` : '';
     if (landText !== this.landText) {
       this.landText = landText;

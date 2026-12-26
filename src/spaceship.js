@@ -37,10 +37,17 @@ const BOOST_THRUST = 4;    // the afterburner pushes this many times harder than
 // gently to a bit less than twice the cruising speed.
 const REAL_BOOST_SPEED = 1.8;
 const REAL_BOOST_THRUST = 0.6;
+// Free fall with true gravity: the afterburner nearly doubles the main engine's push (about 9 g, as much as a pilot
+// lying back in the seat can take)
+const ORBIT_BOOST = 1.8;
 const ROLL_RATE = 1.8;     // radians per second
 const ROLL_ACCEL = 7;      // radians per second², what the roll jets can do
 const LIMITER_MARGIN = 1.05; // with the stabilizer off the speed limiter only brakes above this share of the limit
 const RCS_PUFF_EVERY = 0.07; // seconds between puffs of one thruster group
+// Turning in the realistic mode: the nose has a turning speed of its own, which only the jets change.
+const TURN_ACCEL = 9;        // rad/s²: stabilizer on, the computer starts and stops a turn with this
+const SPIN_ACCEL = 2.2;      // rad/s²: stabilizer off, what the jets give the pilot; nothing stops the turn by itself
+const SPIN_GAIN = 1.4;       // rad/s of turn a radian of queued-up steering is worth
 const DOCK_THRUST = 0.2;       // precision mode with the stabilizer off: the engines on a fine setting
 
 const _f = new THREE.Vector3();
@@ -211,6 +218,14 @@ export class Spaceship {
     this.thrustUse = new THREE.Vector3();
     this.rotJets = 0;
     this.lastTurn = { yaw: 0, pitch: 0 };
+    // The realistic mode: turning speeds (rad/s, about up and right), kept from frame to frame; flying low
+    // (lowFlight.js) moves the ship itself (airMode), and with the stabilizer off the air turns its nose too (airflow)
+    this.spin = { yaw: 0, pitch: 0 };
+    this.airMode = false;
+    this.airflow = null;
+    this.airUse = new THREE.Vector3();
+    this.massK = 1;              // how much harder the engines push it as the tank empties (shipMass.js)
+    this.feel = null;            // the pilot under acceleration (pilotFeel.js)
     this.rcsTimers = { x: 0, y: 0, z: 0, rot: 0 };
     this.limiterActive = false;
     // Near a station: the one the stabilizer flies relative to, and precision mode (set by docking.js)
@@ -1024,6 +1039,11 @@ export class Spaceship {
       const stick = this.stick;
       stick.x = THREE.MathUtils.clamp(stick.x + controls.mouseDelta.x * sens, -STICK_LIMIT, STICK_LIMIT);
       stick.y = THREE.MathUtils.clamp(stick.y + controls.mouseDelta.y * sens * (pilotSettings.invertY ? -1 : 1), -STICK_LIMIT, STICK_LIMIT);
+    }
+    if (this.game && this.game.realMode) {
+      this.turnNose(delta);
+    } else if (!controls.keys.freeLook) {
+      const { stick } = this;
       const rate = this.turnRate * (0.5 + 0.5 * this.systems.engine);
       const yaw = THREE.MathUtils.clamp(stick.x * STICK_RESPONSE, -rate, rate) * delta;
       const pitch = THREE.MathUtils.clamp(stick.y * STICK_RESPONSE, -rate, rate) * delta;
@@ -1034,7 +1054,9 @@ export class Spaceship {
     } else {
       this.rotationSpeed.yaw = 0;
       this.rotationSpeed.pitch = 0;
-      
+    }
+
+    if (controls.keys.freeLook) {
       this.headLook.yaw += controls.mouseDelta.x * 0.0035;
       this.headLook.pitch += controls.mouseDelta.y * 0.0035;
       
@@ -1048,8 +1070,15 @@ export class Spaceship {
     }
 
     // Roll: the roll jets spin the ship up and down again at the rate they can, they don't snap
-    const rollWant = controls.keys.rollLeft ? ROLL_RATE : controls.keys.rollRight ? -ROLL_RATE : 0;
-    const rollStep = ROLL_ACCEL * (0.5 + 0.5 * this.systems.engine) * delta;
+    let rollWant = controls.keys.rollLeft ? ROLL_RATE : controls.keys.rollRight ? -ROLL_RATE : 0;
+    let rollAccel = ROLL_ACCEL;
+    if (this.freeSpin()) {
+      // Stabilizer off: the roll goes on when the key is let go (in the air it dies away)
+      const damp = this.airflow ? Math.min(1, this.airflow.q / 3000) : 0;
+      if (rollWant === 0) rollWant = this.rotationSpeed.roll * Math.exp(-delta * 2.5 * damp);
+      rollAccel = SPIN_ACCEL * (1 + 2 * damp);
+    }
+    const rollStep = rollAccel * (0.5 + 0.5 * this.systems.engine) * delta;
     const rollErr = rollWant - this.rotationSpeed.roll;
     this.rotationSpeed.roll += THREE.MathUtils.clamp(rollErr, -rollStep, rollStep);
 
@@ -1062,6 +1091,63 @@ export class Spaceship {
       const rollUse = Math.abs(rollErr) > 0.05 ? 0.6 : 0;
       this.rotJets = Math.min(1, Math.max(rollUse, (yawAcc + pitchAcc) / (this.turnRate * 6)));
     }
+  }
+
+  // Stabilizer off in the realistic mode, someone in the seat: turns go on until the pilot stops them
+  freeSpin() {
+    return !!(this.game && this.game.realMode) && !this.flightAssist && !this.game.onFoot.active;
+  }
+
+  // The realistic mode: yaw and pitch as turning speeds. Stabilizer on: the computer swings the nose where the mouse
+  // asked and stops it there, starting and stopping no harder than the jets can. Stabilizer off: the mouse gives
+  // pushes, the turn stays; in the air the nose is a weather vane that the stick holds out of the wind.
+  turnNose(delta) {
+    const { stick, spin } = this;
+    const engine = 0.5 + 0.5 * this.systems.engine;
+    const rate = this.turnRate * engine;
+    const clamp = THREE.MathUtils.clamp;
+    if (!this.freeSpin()) {
+      const accel = TURN_ACCEL * engine;
+      const steer = (axis, left) => {
+        // as fast as it may still be to stop in time
+        const want = Math.sign(left) * Math.min(Math.abs(left) * STICK_RESPONSE, Math.sqrt(1.6 * accel * Math.abs(left)), rate);
+        spin[axis] += clamp(-want - spin[axis], -accel * delta, accel * delta);
+      };
+      steer('yaw', controls.keys.freeLook ? 0 : stick.x);
+      steer('pitch', controls.keys.freeLook ? 0 : stick.y);
+      stick.x += spin.yaw * delta;
+      stick.y += spin.pitch * delta;
+      if (Math.abs(stick.x) < 1e-5) stick.x = 0;
+      if (Math.abs(stick.y) < 1e-5) stick.y = 0;
+    } else if (this.airflow && this.airflow.q > 40) {
+      // Wind on the tail: towards the way the ship goes, held off it by the stick (a few degrees of lift hands off)
+      const { alpha, beta, q } = this.airflow;
+      const w2 = Math.min(9, q / 700);
+      const grip = Math.min(1, q / 2500);
+      const trimP = 0.06 - stick.y * 0.62, trimY = stick.x * 0.4;
+      spin.pitch += clamp(-w2 * (alpha - trimP) - 1.7 * Math.sqrt(w2) * spin.pitch, -8, 8) * delta;
+      spin.yaw += clamp(-w2 * (beta + trimY) - 1.7 * Math.sqrt(w2) * spin.yaw, -8, 8) * delta;
+      stick.x *= Math.exp(-delta * (0.6 + grip));
+      stick.y *= Math.exp(-delta * 0.35);
+    } else {
+      const jets = SPIN_ACCEL * engine * delta;
+      const push = (axis, left) => {
+        const d = clamp(-left * SPIN_GAIN, -jets, jets);
+        spin[axis] = clamp(spin[axis] + d, -rate * 1.2, rate * 1.2);
+        return left + d / SPIN_GAIN;
+      };
+      stick.x = push('yaw', stick.x);
+      stick.y = push('pitch', stick.y);
+    }
+    this.rotationSpeed.yaw = spin.yaw * delta;
+    this.rotationSpeed.pitch = spin.pitch * delta;
+  }
+
+  // Something else turns the ship (autopilot, docking port, ground): no turn of its own is left
+  stopTurning() {
+    this.spin.yaw = this.spin.pitch = 0;
+    this.rotationSpeed.yaw = this.rotationSpeed.pitch = this.rotationSpeed.roll = 0;
+    this.stick.x = this.stick.y = 0;
   }
 
   // Newtonian Gravity fields math
@@ -1141,9 +1227,9 @@ export class Spaceship {
   // What each thruster group can push, in units/s²
   thrusterPower() {
     const ps = this.game && this.game.shipSystems;
-    const engine = this.acceleration * (0.45 + 0.55 * this.systems.engine) * (ps ? ps.thrustMult() : 1) * (this.orbitalThrust || 1);
+    const engine = this.acceleration * (0.45 + 0.55 * this.systems.engine) * (ps ? ps.thrustMult() : 1) * (this.orbitalThrust || 1) * this.massK;
     return {
-      main: engine * (this.boosting ? (this.onCruiseDrive() ? REAL_BOOST_THRUST : BOOST_THRUST) : 1),
+      main: engine * (this.boosting ? (this.onCruiseDrive() ? REAL_BOOST_THRUST : this.orbitalThrust ? ORBIT_BOOST : BOOST_THRUST) : 1),
       retro: engine * RETRO_SHARE,
       rcs: engine * RCS_SHARE,
     };
@@ -1169,6 +1255,11 @@ export class Spaceship {
     // Precision mode: Space up, Shift down
     const lift = this.dockingMode ? (controls.keys.shoot ? 1 : 0) - (controls.keys.boost ? 1 : 0) : 0;
     const use = this.thrustUse;
+    // Low over the ground or in the air the ship is moved by lowFlight.js, engines and all
+    if (this.airMode) {
+      use.copy(this.airUse);
+      return;
+    }
 
     // In free fall (realistic mode, true gravity) the stabilizer holds no speed: the orbit is the ship's rest
     if (this.flightAssist && (!this.orbitalThrust || this.frameOverride)) {
@@ -1361,6 +1452,7 @@ export class Spaceship {
 
   updateCamera(camera, delta) {
     this.placeCamera(camera, delta);
+    if (this.feel) this.feel.apply(camera, this);
     // Hits shake the view
     if (this.shake > 0.001) {
       const s = this.shake * this.shake * 0.5;
