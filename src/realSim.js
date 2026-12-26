@@ -26,6 +26,7 @@ import { RealComets } from './realComets';
 import { Lander, CLEAR } from './landing';
 import { CAREER_ENABLED } from './modes';
 import { assignGravity, groundRadius, OrbitView } from './realGravity';
+import { hasMoonOrbit, moonAxisKm, moonPosition } from './moonOrbits';
 import { RealCrafts, CRAFT_FRAME_KM } from './realCraft';
 import { OrbitPlanner } from './orbitPlanner';
 import { SightScan } from './sightScan';
@@ -59,6 +60,10 @@ const KM = 100;                          // kilometres per unit here: Earth's ra
 const AU_KM = 149597870.7;
 const TO_REAL = AU_KM / KM / GAME_AU;    // ephemeris.js works in the career's units (1 unit = 100.000 km)
 const EARTH_MOON_MASS = 81.3006;         // Earth's mass over the Moon's: Earth sits off the barycentre by 1/82.3 of the way
+// The giants' equatorial and polar radii (km): their spin of ten to seventeen hours flattens them, Saturn by a tenth
+const GIANT_SHAPE = {
+  Jupiter: [71492, 66854], Saturn: [60268, 54364], Uranus: [25559, 24973], Neptune: [24764, 24341],
+};
 const SKY_SCALE = 10000;                 // the star sphere pushed out past Neptune (its meshes are 1e5 units)
 const DEG = Math.PI / 180;
 const LOCAL_M = 10;                      // metres per unit of the ship's own world (as in the career)
@@ -116,31 +121,30 @@ const BODY_INFO = {
   Encke: { w0: 0, rot: 11.083, kind: 'Komet' },
 };
 
-// The moons: semi-major axis (km) and orbital period (days). L0: mean longitude at J2000 (degrees, ecliptic) where
-// known (the Galilean moons, after Lieske); the rest start at a fixed but not true point of their orbit.
-// incl: orbit tipped against the planet's equator (Triton circles backwards, 157°). The Moon is computed apart.
+// The moons: semi-major axis (km), orbital period (days) and brightness. Where they stand comes from moonOrbits.js
+// (fitted to JPL's positions); Earth's Moon is computed apart.
 const MOON_ORBITS = {
   Moon: { a: 384400, P: 27.321661, H: 0.21 },
-  Io: { a: 421700, P: 1.769138, L0: 106.07719, H: -1.68 },
-  Europa: { a: 671034, P: 3.551181, L0: 175.73161, H: -1.41 },
-  Ganymede: { a: 1070412, P: 7.154553, L0: 120.55883, H: -2.09 },
-  Callisto: { a: 1882709, P: 16.689017, L0: 84.44459, H: -1.05 },
-  Titan: { a: 1221870, P: 15.945421, phase: 1.3, H: -1.28 },
-  Enceladus: { a: 237948, P: 1.370218, phase: 4.1, H: 2.1 },
-  Triton: { a: 354759, P: 5.876854, phase: 2.6, incl: 157, H: -1.24 },
-  Phobos: { a: 9376, P: 0.31891, phase: 0.7, incl: 1.1, H: 11.8 },
-  Deimos: { a: 23463, P: 1.26244, phase: 3.9, incl: 1.8, H: 12.89 },
-  Mimas: { a: 185539, P: 0.942422, phase: 5.1, incl: 1.57, H: 3.3 },
-  Tethys: { a: 294619, P: 1.887802, phase: 1.9, incl: 1.12, H: 0.6 },
-  Dione: { a: 377396, P: 2.736915, phase: 3.3, H: 0.8 },
-  Rhea: { a: 527108, P: 4.518212, phase: 0.4, incl: 0.35, H: 0.1 },
-  Iapetus: { a: 3560820, P: 79.3215, phase: 2.2, incl: 15.47, H: 1.5 },
-  Miranda: { a: 129390, P: 1.413479, phase: 4.4, incl: 4.23, H: 3.5 },
-  Ariel: { a: 191020, P: 2.520379, phase: 0.9, H: 1.7 },
-  Umbriel: { a: 266000, P: 4.144177, phase: 2.8, H: 2.1 },
-  Titania: { a: 435910, P: 8.705872, phase: 5.6, H: 1.0 },
-  Oberon: { a: 583520, P: 13.463239, phase: 1.4, H: 1.2 },
-  Charon: { a: 19591, P: 6.387221, phase: 0, H: 1.0 },
+  Io: { a: 421700, P: 1.769138, H: -1.68 },
+  Europa: { a: 671034, P: 3.551181, H: -1.41 },
+  Ganymede: { a: 1070412, P: 7.154553, H: -2.09 },
+  Callisto: { a: 1882709, P: 16.689017, H: -1.05 },
+  Titan: { a: 1221870, P: 15.945421, H: -1.28 },
+  Enceladus: { a: 237948, P: 1.370218, H: 2.1 },
+  Triton: { a: 354759, P: 5.876854, H: -1.24 },
+  Phobos: { a: 9376, P: 0.31891, H: 11.8 },
+  Deimos: { a: 23463, P: 1.26244, H: 12.89 },
+  Mimas: { a: 185539, P: 0.942422, H: 3.3 },
+  Tethys: { a: 294619, P: 1.887802, H: 0.6 },
+  Dione: { a: 377396, P: 2.736915, H: 0.8 },
+  Rhea: { a: 527108, P: 4.518212, H: 0.1 },
+  Iapetus: { a: 3560820, P: 79.3215, H: 1.5 },
+  Miranda: { a: 129390, P: 1.413479, H: 3.5 },
+  Ariel: { a: 191020, P: 2.520379, H: 1.7 },
+  Umbriel: { a: 266000, P: 4.144177, H: 2.1 },
+  Titania: { a: 435910, P: 8.705872, H: 1.0 },
+  Oberon: { a: 583520, P: 13.463239, H: 1.2 },
+  Charon: { a: 19591, P: 6.387221, H: 1.0 },
 };
 const PLUTO_CHARON_MASS = 0.1218;        // Charon's mass over Pluto's: their common centre lies outside Pluto
 
@@ -401,12 +405,15 @@ export class RealSim {
     this.planets = [];
     const career = this.game.solarSystem.planets;
     const add = (src, seed, parent) => {
-      const data = { ...src, radius: src.realRadius / KM };
+      const shape = GIANT_SHAPE[src.name];
+      const data = { ...src, radius: (shape ? shape[0] : src.realRadius) / KM };
+      if (shape) data.realRadius = shape[0];
       if (src.name === 'Earth') data.atmosphere = EARTH_AIR;
       // The career's body of the same name lends its baked maps: drawn here at its true size
       const twin = career.find((p) => p.name === (src.twin || src.name));
       const body = new PlanetBody(this.renderer, data, seed, twin ? twin.body : null);
       this.scene.add(body.group);
+      if (shape) body.setOblate(shape[1] / shape[0]);
       const info = BODY_INFO[src.name] || {};
       const p = {
         name: src.name,
@@ -451,11 +458,8 @@ export class RealSim {
     this.pluto = this.planets.find((p) => p.name === 'Pluto');
     this.charon = this.planets.find((p) => p.name === 'Charon');
 
-    // Orbit planes of the moons: their planet's equator (Triton tipped over, so it circles backwards)
     this.planets.forEach((m) => {
-      if (!m.parent || m === this.moon) return;
-      m.plane.copy(m.parent.body.tilt.quaternion);
-      if (m.orbit.incl) m.plane.multiply(_q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), m.orbit.incl * DEG));
+      if (m.parent && hasMoonOrbit(m.name)) m.orbit.a = moonAxisKm(m.name);
     });
 
     // Who can eclipse whom, as in the career: moons darken their planet, the planet and sister moons a moon
@@ -702,18 +706,7 @@ export class RealSim {
 
     sol.forEach((m) => {
       if (!m.parent || m === this.moon) return;
-      const o = m.orbit;
-      let angle;
-      if (o.L0 !== undefined) {
-        // A mean longitude on the ecliptic: the point of the orbit plane closest to that direction
-        const L = (o.L0 + (360 / o.P) * days) * DEG;
-        _v.set(Math.cos(L), 0, -Math.sin(L)).applyQuaternion(_q.copy(m.plane).invert());
-        angle = Math.atan2(-_v.z, _v.x);
-      } else {
-        angle = o.phase + (2 * Math.PI * days) / o.P;
-      }
-      const r = o.a / KM;
-      _v.set(r * Math.cos(angle), 0, -r * Math.sin(angle)).applyQuaternion(m.plane);
+      moonPosition(m.name, days, _v, m.plane).multiplyScalar(1 / KM);
       m.group.position.copy(m.parent.group.position).add(_v);
     });
     // The ephemeris gives the centre of the Pluto-Charon pair: Pluto sits 2.100 km off it, towards Charon's far side

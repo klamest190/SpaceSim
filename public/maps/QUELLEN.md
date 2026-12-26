@@ -57,6 +57,11 @@ Die Relief-Schattierung von Mond und Mars aus der Umlaufbahn kommt aus moon_heig
 Die Wolkenhöhen der Erde sind nicht gemessen: das Spiel leitet sie aus der Wolkendichte der Wolkenkarte ab
 (dichte Wolken höher, in den Tropen am höchsten).
 
+## Bahnen der Monde
+
+`src/moonOrbits.js`: Bahnelemente, angepasst an die Positionen aus NASA/JPL Horizons für 2020 bis 2040. Die Abweichung liegt
+dort unter 0,7°, nur bei Miranda bis 1,7°.
+
 ## Satelliten
 
 Bahndaten: CelesTrak (öffentliche NORAD-Daten), alle 12 Stunden frisch geladen. Ohne Verbindung gelten die
