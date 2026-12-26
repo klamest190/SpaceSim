@@ -32,11 +32,10 @@ const BOOST_SPEED = 3.75;
 const RETRO_SHARE = 0.6;   // braking and reverse: the nose thrusters
 const RCS_SHARE = 0.5;     // sideways and up / down: the manoeuvring jets
 const BOOST_THRUST = 4;    // the afterburner pushes this many times harder than the main engine
-// In the realistic mode the ship's speed is multiplied by the cruise drive (a fifth of the height per second): the
-// full afterburner on top of that was a leap of most of the way to the next body within a second. There it builds up
-// gently to a bit less than twice the cruising speed.
-const REAL_BOOST_SPEED = 1.8;
-const REAL_BOOST_THRUST = 0.6;
+// In the realistic mode the ship's speed is multiplied by the cruise drive (a fifth of the height per second), so the
+// afterburner is a little tamer there; still a kick one feels at once: three times the normal push and top speed.
+const REAL_BOOST_SPEED = 3;
+const REAL_BOOST_THRUST = 3;
 const ROLL_RATE = 1.8;     // radians per second
 const ROLL_ACCEL = 7;      // radians per second², what the roll jets can do
 const LIMITER_MARGIN = 1.05; // with the stabilizer off the speed limiter only brakes above this share of the limit
