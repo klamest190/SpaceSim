@@ -5002,9 +5002,3 @@ body.clean-view .hyper-veil { display: none; }
 }
 .tour-label span { margin-left: 7px; color: var(--amber); }
 .tour-label.hidden { display: none; }
-
-/* Blood leaving the head under a hard turn (pilotFeel.js): the view closes in from the edges */
-#g-veil {
-  position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 6;
-  background: radial-gradient(ellipse at 50% 48%, rgba(6, 6, 8, 0) 28%, rgba(6, 6, 8, 0.7) 62%, rgba(4, 4, 6, 0.97) 100%);
-}

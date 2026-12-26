@@ -1014,7 +1014,7 @@ export class OrbitPlanner {
     set(p.when, n.burning ? 'Manöver <b>läuft</b>' : tn < 0 ? 'Manöver <b class="pl-bad">verpasst</b>' : `Manöver in <b>${fmtSeconds(tn)}</b>`);
     p.vals.forEach((v) => { const x = n[v.dataset.v]; set(v, (Math.abs(x) < 10 && x !== Math.round(x) ? Math.round(x * 10) / 10 : Math.round(x)).toLocaleString('de-DE')); });
     const dvMs = nd.dv.length() / this.ms;
-    set(p.total, `Δv <b>${fmtMs(dvMs)}</b> · Brenndauer <b>${fmtSeconds(dvMs / this.accel())}</b> · Treibstoff <b>${sim.mass.cost(dvMs).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t</b>`);
+    set(p.total, `Δv <b>${fmtMs(dvMs)}</b> · Brenndauer <b>${fmtSeconds(dvMs / this.accel())}</b>`);
     const pc = nd.plan.c;
     const enc = nd.enc;
     let res;

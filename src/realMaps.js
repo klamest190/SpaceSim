@@ -17,7 +17,7 @@ const BASE = `${import.meta.env.BASE_URL}maps/`;
 // shading already carries the small features); tint: a black-and-white map coloured by the body's true hue;
 // grey: a false-colour map read as brightness only; lava: glowing paterae
 const MAPS = {
-  Mercury: { color: 'mercury.jpg', height: 'mercury_height.png', relief: 1.4, tint: [1.0, 0.93, 0.84] },
+  Mercury: { color: 'mercury.jpg', tint: [1.0, 0.93, 0.84] },
   Moon: { color: 'moon.jpg', height: 'moon_height.png', relief: 1.4 },
   Mars: { color: 'mars.jpg', height: 'mars_height.png', relief: 1.4 },
   Jupiter: { color: 'jupiter.jpg' },

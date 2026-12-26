@@ -1,22 +1,19 @@
 import * as THREE from 'three';
-import { DRIFT_MS, earthAir, LowFlight, SOFT_MS } from './lowFlight';
 import { sfx } from './sfx';
 
 // Flying low over the Earth in the realistic mode (earthTerrain.js draws the ground, earthClouds.js the clouds):
 // the air carries the ship along with the turning Earth, the ground is where it is seen, and the light on the hull is
 // the light down there: the Sun reddened and dimmed by the air and the clouds, the rest from the blue sky.
 //
-// With true gravity on, orbits end where the air begins: below 90 km the ship flies on its wings, its lift jets and
-// its engine through air that gets thicker (lowFlight.js; no fire, no shaking). With the stabilizer off that is all up
-// to the pilot, stall included. Climbing out above 100 km it keeps its speed and falls freely again: a true orbit
-// takes 7,8 km/s, B burns for it. Slow and close to the ground the legs come out, and it can be set down by hand.
+// With true gravity on, orbits end where the air begins: below 90 km the air takes the ship's speed away within a few
+// seconds (no fire, no shaking) and its engines hold it up, so it flies like an aircraft; climbing out above 110 km it
+// is put onto a circular orbit, as after a lift-off.
 
 const KM = 100;                      // km per unit
 const CARRY_KM = [60, 400];          // turned along with the Earth fully below, not at all above
 const AIR_IN = 90;
-const AIR_OUT = 100;
-const M = 1e-5;                      // units per metre
-const TURN = 7.292e-5;               // rad/s: the turning Earth
+const AIR_OUT = 110;
+const BRAKE_S = 2.5;                 // s: how fast the air takes the speed
 export const HOVER_M = 5;            // the ship's centre stays this far over the ground
 const EYE_M = 1.6;                   // and the camera behind it this far
 
@@ -27,15 +24,11 @@ const _p = new THREE.Quaternion();
 const _c = new THREE.Color();
 
 export class EarthFlight {
-  constructor(sim, { l2r, realtime, rateAir }) {
+  constructor(sim, { l2r, realtime }) {
     this.sim = sim;
     this.earth = sim.earth;
     this.l2r = l2r;
     this.realtime = realtime;
-    this.rateAir = rateAir;
-    this.low = new LowFlight();
-    this.agl = Infinity;             // metres under the ship (its centre stands HOVER_M over the ground)
-    this.air = {};
     this.qLast = null;
     this.inAir = false;              // gravity on, but the air carries the ship
     this.airVel = new THREE.Vector3();
@@ -78,7 +71,7 @@ export class EarthFlight {
     const h = free ? (sim.offset.length() - this.earth.radius) * KM : Infinity;
     this.enterAir(free, h);
     if (!free || sim.gravityLive()) return;
-    const w = this.inAir ? 1 : 1 - THREE.MathUtils.smoothstep(h, CARRY_KM[0], CARRY_KM[1]);
+    const w = 1 - THREE.MathUtils.smoothstep(h, CARRY_KM[0], CARRY_KM[1]);
     if (w <= 0) return;
     _q.identity().slerp(_p, w);
     const ship = sim.game.ship;
@@ -86,12 +79,11 @@ export class EarthFlight {
     ship.quaternion.premultiply(_q).normalize();
     ship.mesh.quaternion.copy(ship.quaternion);
     ship.velocity.applyQuaternion(_q);
-    if (this.inAir) this.airVel.applyQuaternion(_q);
-  }
-
-  // The Earth's turn as a vector (rad/s, world)
-  spinAxis(out) {
-    return out.set(0, 1, 0).applyQuaternion(this.qLast).multiplyScalar(TURN);
+    // what is left of the speed it came in with
+    if (this.airVel.lengthSq() > 1e-14 && delta > 0) {
+      sim.offset.addScaledVector(this.airVel, delta);
+      this.airVel.applyQuaternion(_q).multiplyScalar(Math.exp(-delta / BRAKE_S));
+    }
   }
 
   enterAir(free, h) {
@@ -99,119 +91,21 @@ export class EarthFlight {
     const was = this.inAir;
     this.inAir = free && sim.gravityOn && (was ? h < AIR_OUT : h < AIR_IN && (sim.terrain.on || h < 20));
     if (this.inAir === was) return;
-    this.spinAxis(_w);
     if (this.inAir) {
       // its speed over the turning air
+      _w.set(0, 1, 0).applyQuaternion(this.qLast).multiplyScalar(7.292e-5);
       this.airVel.copy(sim.vel).sub(_v.crossVectors(_w, sim.offset));
       sim.vel.set(0, 0, 0);
       sim.holdBurn = null;
-      this.low.reset();
-      const steady = sim.game.ship.flightAssist;
-      sim.game.hud.toast(steady ? 'In der Lufthülle · der Bordrechner fliegt mit, W / S stellen das Tempo' : 'In der Lufthülle · Stabilisator aus: nur die Flügel tragen', 'info');
+      if (sim.rateIndex > this.realtime) sim.rateIndex = this.realtime;
+      sim.game.hud.toast('In der Lufthülle · das Schiff trägt sich selbst, steuern wie ein Flugzeug', 'info');
     } else {
-      if (free && sim.gravityOn) {
-        sim.vel.copy(this.airVel).add(_v.crossVectors(_w, sim.offset));
-        sim.game.ship.throttle = 0;
-        sim.game.hud.toast('Über der Lufthülle · freier Fall · [B] auf Kreisbahn', 'info');
-      }
       this.airVel.set(0, 0, 0);
+      if (free && sim.gravityOn) {
+        sim.settleOrbit = true;
+        sim.game.hud.toast('Über der Lufthülle · auf Kreisbahn', 'info');
+      }
     }
-  }
-
-  // Before the ship's own update: its engines, wings and jets are flown from here
-  beforeShip(share) {
-    this.low.hold(this.sim.game.ship, share);
-  }
-
-  // One frame of flight. rate: the time lapse
-  fly(delta, rate) {
-    const { sim, low } = this;
-    const { ship } = sim.game;
-    const E = this.earth;
-    const c = E.group.position;
-    const o = sim.offset;
-    const v = _v.copy(this.airVel).divideScalar(M);
-    const up = this.up.copy(o).normalize();
-    const floor = this.floor(sim.shipPos.copy(c).add(o)) - E.radius;
-    let h = o.length() - E.radius;
-    this.agl = (h - floor) / M;
-    // the time lapse only for the long way down through the thin air
-    const fast = h * KM > 25 && v.length() > 1200;
-    if (sim.rateIndex > (fast ? this.rateAir : this.realtime)) sim.rateIndex = fast ? this.rateAir : this.realtime;
-    const precise = low.pickPrecise(this.agl, v, ship.throttle);
-    const ctl = low.read(sim.game, this.agl, delta);
-    const total = delta * Math.min(rate, 10);
-    const n = Math.max(1, Math.ceil(total / 0.02));
-    const dt = total / n;
-    const spin = this.spinAxis(_w);
-    const cor = this.cor || (this.cor = new THREE.Vector3());
-    const mu = E.mu * 1e15;          // m³/s²
-    let dv = 0;
-    const felt = this.sum || (this.sum = new THREE.Vector3());
-    felt.set(0, 0, 0);
-    for (let i = 0; i < n; i++) {
-      const rm = o.length() / M;
-      up.copy(o).normalize();
-      earthAir(rm - E.radius / M, this.air);
-      low.step(ship.quaternion, v, up, mu / (rm * rm), this.air, dt, ctl);
-      dv += low.dv;
-      felt.add(low.felt);
-      // seen from the turning Earth: what bends the way of anything fast
-      v.addScaledVector(cor.crossVectors(spin, v), -2 * dt);
-      v.addScaledVector(cor.crossVectors(spin, o).cross(spin), dt / M);
-      o.addScaledVector(v, dt * M);
-    }
-    sim.felt.copy(felt).divideScalar(n);
-    sim.mass.burn(dv);
-    this.airVel.copy(v).multiplyScalar(M);
-    low.level(ship, up, this.agl, delta);
-    if (low.stalled && low.warned <= 0) {
-      low.warned = 5;
-      sfx.klaxon();
-      sim.game.hud.toast('Strömungsabriss! Nase runter und Schub, oder Stabilisator an [F]', 'warn');
-    }
-
-    // Down on the ground
-    h = o.length() - E.radius;
-    this.agl = (h - floor) / M;
-    sim.lander.showLegs(precise && this.agl < 45 && this.airVel.length() < 30 * M ? THREE.MathUtils.smoothstep(this.agl, 45, 22) : 0);
-    if (this.agl > 0) return;
-    o.setLength(E.radius + floor);
-    up.copy(o).normalize();
-    this.agl = 0;
-    const sink = -v.dot(up);
-    const drift = Math.sqrt(Math.max(0, v.lengthSq() - sink * sink));
-    if (sink <= 0) return;
-    if (sink < SOFT_MS && drift < DRIFT_MS && !sim.game.onFoot.active && sim.lander.touchDown()) return;
-    // too hard, too steep, or water: it bounces
-    low.bump(sim.game, this.airVel, up, sink, drift, M, sim.lander.noGround);
-  }
-
-  // Moving into something along n (outwards): that part of the speed is gone
-  stopInto(n) {
-    const into = this.airVel.dot(n);
-    if (into < 0) this.airVel.addScaledVector(n, -into);
-  }
-
-  // From the autopilot's descent or off the ground into the pilot's hands. sink: m/s down
-  takeOver(sink) {
-    const { sim } = this;
-    this.inAir = true;
-    this.low.reset();
-    this.low.precise = true;
-    this.airVel.copy(sim.offset).normalize().multiplyScalar(-sink * M);
-    sim.vel.set(0, 0, 0);
-    sim.game.ship.throttle = 0;
-    sim.game.ship.flightAssist = true;
-  }
-
-  // One line for the left panel
-  stateText() {
-    const { low } = this;
-    if (low.precise) return `Schwebeflug · ${Math.round(Math.max(0, this.agl))} m über Grund`;
-    if (low.stalled) return 'STRÖMUNGSABRISS';
-    const mach = low.mach >= 0.1 ? `Mach ${low.mach.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Schwebend';
-    return low.q > 50 && !this.sim.game.ship.flightAssist ? `${mach} · Anstellwinkel ${Math.round(low.alpha * 57.3)}°` : `Lufthülle · ${mach}`;
   }
 
   // The least distance from the Earth's centre for something at pos (units), m over the ground
@@ -238,22 +132,19 @@ export class EarthFlight {
       return;
     }
     const ship = sim.game.ship;
-    // the speed that counts here, in the ship's units (10 m/s)
-    const v = this.inAir ? this.airVel : ship.velocity;
-    const ms = (this.inAir ? 1 / M : 10);
     // from above, or loaded round the ship: up onto the roof
     if (!this.freeAt || this.freeH >= top - 0.5) {
       sim.offset.setLength(E.radius + top * 1e-5);
       _v.copy(sim.offset).normalize();
-      const down = v.dot(_v);
-      if (down < 0) v.addScaledVector(_v, -down);
+      const down = ship.velocity.dot(_v);
+      if (down < 0) ship.velocity.addScaledVector(_v, -down);
     } else {
-      if (v.length() * ms > 12) {
+      if (ship.velocity.length() > 4) {
         ship.shake = Math.max(ship.shake || 0, 0.7);
         sfx.footstep(true, false);
       }
       sim.offset.copy(this.freeAt).applyQuaternion(q);
-      v.multiplyScalar(-0.12);
+      ship.velocity.multiplyScalar(-0.12);
       ship.throttle = 0;
     }
     sim.shipPos.copy(E.group.position).add(sim.offset);

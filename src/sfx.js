@@ -394,24 +394,6 @@ class SFX {
     this.burst(t, 'brown', 'lowpass', 260, 0.7, 0.2, 0.09, { reverb: 0.02, attack: 0.05 });
   }
 
-  // The hull taking up a load: a low groan of the frame and a tick or two of the plating
-  hullCreak(k = 1) {
-    if (!this.ready) return;
-    const t = a.now;
-    const f = 70 + Math.random() * 45;
-    this.tone(t, 'triangle', f * 1.25, f, 0.55, 0.05 * k, { reverb: 0.35, attack: 0.12, pan: Math.random() - 0.5 });
-    this.burst(t, 'brown', 'bandpass', f * 5, 9, 0.5, 0.16 * k, { reverb: 0.35, attack: 0.08, freqTo: f * 3.6 });
-    this.burst(t + 0.2 + Math.random() * 0.3, 'white', 'bandpass', 1700, 6, 0.05, 0.035 * k, { reverb: 0.3, pan: Math.random() - 0.5 });
-  }
-
-  // A strained breath against the load: a short pull in, a longer one out
-  breath(k = 1) {
-    if (!this.ready) return;
-    const t = a.now;
-    this.burst(t, 'pink', 'bandpass', 1500, 1.1, 0.3, 0.035 + 0.05 * k, { reverb: 0.02, attack: 0.13, freqTo: 2100 });
-    this.burst(t + 0.55, 'pink', 'bandpass', 900, 0.9, 0.7, 0.03 + 0.045 * k, { reverb: 0.02, attack: 0.1, freqTo: 480 });
-  }
-
   dockClamp() {
     if (!this.ready) return;
     const t = a.now;

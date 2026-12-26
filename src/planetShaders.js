@@ -951,18 +951,17 @@ void bakePlanet(vec3 p, out vec4 col, out vec4 aux) {
 
 #ifdef VENUS
 void bakePlanet(vec3 p, out vec4 col, out vec4 aux) {
-  // A closed, super-rotating cloud deck: streaks along the latitudes, a dark sideways Y at the equator. To the eye it
-  // is almost blank, a pale yellowish white; the strong markings in many pictures are ultraviolet
+  // A closed, super-rotating cloud deck: streaks along the latitudes, a dark sideways Y at the equator
   vec3 q = vec3(p.x, p.y * 3.0, p.z);
   vec3 warp = vec3(fbm(q * 1.2, 4), fbm(q * 1.2 + 5.0, 4), fbm(q * 1.2 + 9.0, 4));
   float n = fbm(q * 2.0 + warp * 0.8, 7);
   float lon = atan(p.z, p.x);
   float chevron = exp(-pow((abs(p.y) * 2.2 - 0.6 * cos(lon * 0.5 + 1.0)) / 0.3, 2.0)) * smoothstep(0.7, 0.0, abs(p.y));
-  vec3 cream = vec3(0.90, 0.85, 0.71);
-  vec3 ochre = vec3(0.80, 0.71, 0.53);
-  vec3 c = mix(cream, ochre, smoothstep(-0.35, 0.55, n * 0.8 + chevron * 0.45) * 0.75);
-  c = mix(c, vec3(0.96, 0.93, 0.84), smoothstep(0.7, 0.97, abs(p.y)) * 0.6);
-  c *= 0.985 + 0.03 * fbm(p * 18.0, 3);
+  vec3 cream = vec3(0.93, 0.85, 0.66);
+  vec3 ochre = vec3(0.78, 0.62, 0.40);
+  vec3 c = mix(cream, ochre, smoothstep(-0.3, 0.4, n + chevron * 0.5));
+  c = mix(c, vec3(0.97, 0.93, 0.82), smoothstep(0.75, 0.95, abs(p.y)) * 0.7);
+  c *= 0.93 + 0.1 * fbm(p * 18.0, 3);
   col = vec4(c, 0.5);
   aux = vec4(0.0);
 }
@@ -992,27 +991,21 @@ vec3 bandColor(float lat, float n) {
   c = mix(c, vec3(0.56, 0.52, 0.48), smoothstep(48.0, 62.0, abs(d)));
   return c;
 #elif defined(SATURN)
-  // Muted bands of every width under a high haze: broad ones, and fine threads between them
-  float b = 0.5 + 0.5 * sin(lat * 22.0 + 0.6 * sin(lat * 7.0) + n * 0.3);
-  float f = 0.5 + 0.28 * sin(lat * 71.0 + 1.7 * sin(lat * 9.0) + n * 0.4) + 0.22 * sin(lat * 143.0 + 2.3 * sin(lat * 13.0) + n * 0.5);
-  vec3 c = mix(vec3(0.85, 0.75, 0.56), vec3(0.92, 0.85, 0.68), smoothstep(0.15, 0.85, b));
-  c *= 0.955 + 0.075 * f;
+  float b = 0.5 + 0.5 * sin(lat * 22.0 + 0.6 * sin(lat * 7.0) + n * 0.5);
+  vec3 c = mix(vec3(0.84, 0.73, 0.53), vec3(0.92, 0.85, 0.68), smoothstep(0.3, 0.7, b));
   c = mix(c, vec3(0.95, 0.88, 0.70), exp(-pow(lat / 0.12, 2.0)) * 0.6);
   c = mix(c, vec3(0.62, 0.64, 0.66), smoothstep(1.2, 1.5, lat) * 0.7);
   c = mix(c, vec3(0.72, 0.64, 0.54), smoothstep(1.15, 1.45, -lat));
   return c;
 #elif defined(URANUS)
-  // Nearly featureless to the eye: faint bands, and a paler hood over the pole that has its summer (2030)
-  float b = 0.5 + 0.5 * sin(lat * 12.0 + n * 0.1);
-  vec3 c = mix(vec3(0.60, 0.80, 0.83), vec3(0.62, 0.82, 0.85), b * 0.6);
-  c = mix(c, vec3(0.74, 0.89, 0.90), smoothstep(0.6, 1.1, lat) * 0.7);
+  float b = 0.5 + 0.5 * sin(lat * 12.0 + n * 0.4);
+  vec3 c = mix(vec3(0.56, 0.78, 0.82), vec3(0.62, 0.84, 0.87), b * 0.6);
+  c = mix(c, vec3(0.78, 0.92, 0.93), smoothstep(0.7, 1.3, lat) * 0.8);
   return c;
 #else
-  // Its true colour is only a little bluer than Uranus's (Irwin et al. 2024); the deep blue of the Voyager pictures
-  // was contrast added to bring out the clouds
-  float b = 0.5 + 0.5 * sin(lat * 14.0 + 0.5 * sin(lat * 4.0) + n * 0.5);
-  vec3 c = mix(vec3(0.60, 0.77, 0.88), vec3(0.65, 0.82, 0.92), smoothstep(0.1, 0.9, b));
-  c = mix(c, vec3(0.56, 0.73, 0.86), smoothstep(0.9, 1.4, abs(lat)) * 0.8);
+  float b = 0.5 + 0.5 * sin(lat * 14.0 + 0.5 * sin(lat * 4.0) + n * 0.6);
+  vec3 c = mix(vec3(0.17, 0.29, 0.70), vec3(0.27, 0.45, 0.88), smoothstep(0.2, 0.8, b));
+  c = mix(c, vec3(0.14, 0.23, 0.58), smoothstep(1.0, 1.4, abs(lat)));
   return c;
 #endif
 }
@@ -1048,11 +1041,7 @@ void bakePlanet(vec3 p, out vec4 col, out vec4 aux) {
   vec3 c = bandColor(slat + turb * turbAmp * shear, n);
   float fine = fbm(vec3(sp.x * 12.0, sp.y * 60.0, sp.z * 12.0) + tw * 3.0, 4);
 #if defined(URANUS)
-  c *= 0.995 + 0.01 * fine;
-#elif defined(NEPTUNE)
   c *= 0.98 + 0.04 * fine;
-#elif defined(SATURN)
-  c *= 0.97 + 0.06 * fine;
 #else
   c *= 0.94 + 0.12 * fine;
 #endif
@@ -1075,10 +1064,10 @@ void bakePlanet(vec3 p, out vec4 col, out vec4 aux) {
 #elif defined(NEPTUNE)
   vec3 spotC = dirAt(-22.0, -30.0);
   float dSpot = distance(p * vec3(1.0, 1.5, 1.0), spotC * vec3(1.0, 1.5, 1.0));
-  c = mix(c, vec3(0.42, 0.59, 0.78), smoothstep(0.11, 0.05, dSpot) * 0.8);
+  c = mix(c, vec3(0.08, 0.13, 0.38), smoothstep(0.1, 0.05, dSpot));
   // Bright methane cirrus, high and streaky
   float cirrus = smoothstep(0.45, 0.75, fbm(vec3(p.x * 4.0, p.y * 30.0, p.z * 4.0) + 3.0, 5) + 0.2 * smoothstep(0.12, 0.08, dSpot));
-  c = mix(c, vec3(0.90, 0.94, 0.98), cirrus * 0.7);
+  c = mix(c, vec3(0.88, 0.92, 1.0), cirrus * 0.85);
 #endif
   col = vec4(c, 0.5);
   aux = vec4(0.0);
@@ -1140,9 +1129,6 @@ varying vec3 vNorth;
 #ifdef POLAR_CAPS
 uniform float uPolarOnly;
 #endif
-// A fast-turning giant bulges at its equator: its mesh is flattened along the pole. The shaders all work on the round
-// planet it would be without that, everything along the pole (xyz) stretched back by 1 + w
-uniform vec4 uOblate;
 void main() {
   vObj = position;
   vLocal = position;
@@ -1152,7 +1138,6 @@ void main() {
   pos *= 1.0 + uPolarOnly * 0.00043 * smoothstep(0.985, 0.998, -position.y);
 #endif
   vRel = mat3(modelMatrix) * pos;
-  vRel += uOblate.xyz * (dot(uOblate.xyz, vRel) * uOblate.w);
   // Surface frame in world orientation: east along the longitudes, north along the meridians
   vec3 east = vec3(-position.z, 0.0, position.x);
   east = dot(east, east) < 1e-10 ? vec3(0.0, 0.0, 1.0) : normalize(east);
@@ -1425,17 +1410,7 @@ void main() {
     vec3 fq = vec3(dp.x * 0.5, dp.y * 2.5, dp.z * 0.5);
     float swirlFlow = fbm(fq * 0.12 + vec3(uTime * 0.01, 0.0, uTime * 0.007), int(ceil(swirlOctaves)));
     float flow = oct > 0 ? fbm(fq + vec3(swirlFlow * 3.0 + uTime * 0.03, 0.0, uTime * 0.02), oct) : 0.0;
-    // the ice giants and Saturn lie under haze: hardly any eddies show
-#if defined(URANUS)
-    const float show = 0.12;
-#elif defined(NEPTUNE)
-    const float show = 0.4;
-#elif defined(SATURN)
-    const float show = 0.5;
-#else
-    const float show = 1.0;
-#endif
-    albedo *= 1.0 + show * (swirlFlow * 0.22 * clamp(swirlOctaves, 0.0, 1.0) + flow * 0.14 * detail);
+    albedo *= 1.0 + swirlFlow * 0.22 * clamp(swirlOctaves, 0.0, 1.0) + flow * 0.14 * detail;
   }
 #else
   if (oct > 0) {

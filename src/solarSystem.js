@@ -167,7 +167,7 @@ export const PLANET_DATA = [
     tilt: 97.8,
     spin: -0.007,
     gravity: 1.1,
-    light: 1.1,
+    light: 0.95,
     texWidth: 1024,
     rings: { inner: 1.6, outer: 2.05 },
     atmosphere: { thickness: 0.025, hR: 0.2, hM: 0.05, tauR: [0.03, 0.12, 0.16], tauM: 0.03, g: 0.7, sunE: 4.5, ground: 0.4 },
@@ -187,9 +187,9 @@ export const PLANET_DATA = [
     tilt: 28.3,
     spin: 0.0075,
     gravity: 1.3,
-    light: 1.55,
+    light: 0.95,
     texWidth: 2048,
-    atmosphere: { thickness: 0.025, hR: 0.2, hM: 0.05, tauR: [0.03, 0.075, 0.14], tauM: 0.03, g: 0.7, sunE: 4.5, ground: 0.4 },
+    atmosphere: { thickness: 0.025, hR: 0.2, hM: 0.05, tauR: [0.03, 0.09, 0.28], tauM: 0.03, g: 0.7, sunE: 4.5, ground: 0.4 },
     details: {
       mass: '1.024 × 10²⁶ kg (17 Erdmassen)',
       temp: '-201 °C',
@@ -403,7 +403,7 @@ const SUN_INTENSITY = 2.6;
 // Average colour of each body's sunlit face, for the light it reflects onto nearby ships
 export const FILL_TINT = {
   Mercury: 0x9a948c, Venus: 0xe0c89a, Earth: 0x8fb0e0, Mars: 0xc07850,
-  Jupiter: 0xd8c0a0, Saturn: 0xe0d0a8, Uranus: 0xa8e0e8, Neptune: 0x8fbce8,
+  Jupiter: 0xd8c0a0, Saturn: 0xe0d0a8, Uranus: 0xa8e0e8, Neptune: 0x6f8fe8,
   Moon: 0x9c9a94, Io: 0xd8c070, Europa: 0xd8d0c0, Titan: 0xd09040,
   Ganymede: 0xa89c8c, Callisto: 0x6a5c4c, Enceladus: 0xf0f4f8, Triton: 0xc8b8b8,
 };

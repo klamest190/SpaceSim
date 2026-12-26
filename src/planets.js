@@ -335,7 +335,6 @@ export class PlanetBody {
       uSunDir: { value: new THREE.Vector3(1, 0, 0) },
       uSunDirObj: { value: new THREE.Vector3(1, 0, 0) },
       uCamLocal: { value: new THREE.Vector3(0, 0, R * 4) },
-      uOblate: { value: new THREE.Vector4(0, 1, 0, 0) },
       uRadius: { value: R },
       uLight: { value: data.light || 1.0 },
       uTime: { value: 0 },
@@ -518,17 +517,6 @@ export class PlanetBody {
     }
   }
 
-  // Flattened by its spin: polar over equatorial radius (this.radius is the equator's). See uOblate
-  setOblate(ratio) {
-    this.oblate = 1 / ratio - 1;
-    this.uniforms.uOblate.value.w = this.oblate;
-    this.mesh.scale.y = this.radius * ratio;
-    if (this.atmosphere) {
-      this.atmosphere.scale.y *= ratio;
-      this.tilt.add(this.atmosphere);
-    }
-  }
-
   // Heights, water and clouds on the CPU, for flying low over the body; null for bodies without a ground
   groundData() {
     if (this.ground !== undefined) return this.ground;
@@ -572,20 +560,6 @@ export class PlanetBody {
     u.uSunDirObj.value.copy(u.uSunDir.value).applyQuaternion(_q);
     this.tilt.getWorldQuaternion(_q);
     u.uRingNormal.value.set(0, 1, 0).applyQuaternion(_q);
-    if (this.oblate) {
-      // Everything in the round planet's terms: stretched along the pole
-      const pole = u.uRingNormal.value;
-      const stretch = (v) => v.addScaledVector(pole, pole.dot(v) * this.oblate);
-      u.uOblate.value.set(pole.x, pole.y, pole.z, this.oblate);
-      stretch(u.uCamLocal.value);
-      stretch(u.uSunDir.value).normalize();
-      u.uCasters.value.forEach((c) => {
-        const k = (c.x * pole.x + c.y * pole.y + c.z * pole.z) * this.oblate;
-        c.x += pole.x * k;
-        c.y += pole.y * k;
-        c.z += pole.z * k;
-      });
-    }
     if (this.clouds) {
       // The cloud layer's own orientation, for the march through it; from inside, its far side carries it
       this.clouds.updateWorldMatrix(true, false);

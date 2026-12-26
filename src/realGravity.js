@@ -6,7 +6,7 @@ import { sfx } from './sfx';
 //
 // Patched conics, as real flight planning does it: each body pulls only inside its sphere of influence (SOI), where
 // it outweighs whatever it circles; there the ship falls freely around it and nothing else counts. Outside all of
-// them (between the planets) it falls round the Sun, as the planets do. The strengths are the true ones:
+// them (between the planets) there is no pull and the cruise drive flies as before. The strengths are the true ones:
 // at 400 km over Earth the pull is 8,7 m/s², at the Moon's distance 0,003 m/s².
 //
 // The ship never crashes: the ground stays a limit, as without gravity. A falling path is shown red with a warning
@@ -76,7 +76,6 @@ export function assignGravity(planets, sun, km) {
 // Where the ship rests on a body: the same limit the mode has always kept (a few hundred metres over the highest
 // point of the outline)
 export function groundRadius(p) {
-  if (p.soi === Infinity) return p.radius * 1.02;   // the Sun: a little above its face
   return p.reach * 1.0004 + 0.004;
 }
 
@@ -228,11 +227,7 @@ export class OrbitView {
     const mu = body.mu;
     const floor = groundRadius(body);
     const name = displayName(body.name);
-    const km = (r) => {
-      const h = Math.max(0, (r - body.radius) * this.km);
-      if (h < 5e6) return `${Math.round(h).toLocaleString('de-DE')} km`;
-      return `${(h / 1.495978707e8).toLocaleString('de-DE', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} AE`;
-    };
+    const km = (r) => `${Math.max(0, Math.round((r - body.radius) * this.km)).toLocaleString('de-DE')} km`;
     const pos = this.line.geometry.attributes.position;
     _p.copy(sim.offset);
     _v.copy(sim.vel);
